@@ -1,0 +1,31 @@
+openapi: 3.0.3
+
+info:
+  title: Tello Mission Control Hub API
+  description: API para consultar el estado del sistema de control del dron DJI Tello.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8080
+
+paths:
+  /api/v1/queue:
+    get:
+      summary: Consultar la cola de pilotos
+      responses:
+        '200':
+          description: Estado actual de la cola
+
+  /api/v1/history:
+    get:
+      summary: Consultar el historial de órdenes
+      responses:
+        '200':
+          description: Historial de órdenes ejecutadas
+
+  /api/v1/telemetry:
+    get:
+      summary: Consultar la última telemetría
+      responses:
+        '200':
+          description: Últimos datos recibidos del dron

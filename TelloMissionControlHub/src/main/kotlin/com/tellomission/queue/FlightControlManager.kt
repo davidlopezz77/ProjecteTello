@@ -80,6 +80,12 @@ class FlightControlManager {
         }
     }
 
+    suspend fun getActivePilot(): String? {
+        return mutex.withLock {
+            activePilot
+        }
+    }
+
     fun stop() {
         timeoutJob?.cancel()
         scope.cancel()
