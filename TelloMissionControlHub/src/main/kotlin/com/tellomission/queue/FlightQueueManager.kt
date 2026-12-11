@@ -1,4 +1,3 @@
-
 package com.tellomission.queue
 
 import kotlinx.coroutines.channels.Channel
@@ -15,28 +14,19 @@ class FlightQueueManager {
 
     // Añadir un cliente a la cola
     suspend fun enqueue(clientId: String) {
-
         mutex.withLock {
-
-            if (clientId.isBlank()) {
-                return
-            }
-
-            if (waitingClients.contains(clientId)) {
-                return
-            }
+            if (clientId.isBlank()) return
+            if (waitingClients.contains(clientId)) return
 
             waitingClients.add(clientId)
-
             queue.send(clientId)
 
             println("Cliente $clientId añadido a la cola.")
         }
     }
 
-    // Obtener el siguiente cliente
+    // Obtener el siguiente cliente esperando
     suspend fun nextPilot(): String {
-
         val clientId = queue.receive()
 
         mutex.withLock {
@@ -44,13 +34,28 @@ class FlightQueueManager {
         }
 
         println("Siguiente piloto: $clientId")
-
         return clientId
+    }
+
+    // Intentar obtener el siguiente cliente sin bloquear
+    suspend fun tryNextPilot(): String? {
+        return mutex.withLock {
+            val result = queue.tryReceive()
+
+            if (result.isSuccess) {
+                val clientId = result.getOrThrow()
+                waitingClients.remove(clientId)
+
+                println("Siguiente piloto: $clientId")
+                clientId
+            } else {
+                null
+            }
+        }
     }
 
     // Consultar los clientes en espera
     suspend fun getWaitingClients(): List<String> {
-
         return mutex.withLock {
             waitingClients.toList()
         }
