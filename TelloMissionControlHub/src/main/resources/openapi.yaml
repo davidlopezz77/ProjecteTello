@@ -15,6 +15,18 @@ paths:
       responses:
         '200':
           description: Estado actual de la cola
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  activePilot:
+                    type: string
+                    nullable: true
+                  waitingClients:
+                    type: array
+                    items:
+                      type: string
 
   /api/v1/history:
     get:
@@ -22,6 +34,12 @@ paths:
       responses:
         '200':
           description: Historial de órdenes ejecutadas
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CommandHistoryEntry'
 
   /api/v1/telemetry:
     get:
@@ -29,3 +47,45 @@ paths:
       responses:
         '200':
           description: Últimos datos recibidos del dron
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelemetryData'
+        '404':
+          description: No hay datos de telemetría disponibles
+
+components:
+  schemas:
+    CommandHistoryEntry:
+      type: object
+      properties:
+        clientId:
+          type: string
+        command:
+          type: string
+        timestamp:
+          type: integer
+          format: int64
+        successful:
+          type: boolean
+
+    TelemetryData:
+      type: object
+      properties:
+        battery:
+          type: integer
+        height:
+          type: integer
+        speedX:
+          type: integer
+        speedY:
+          type: integer
+        speedZ:
+          type: integer
+        temperature:
+          type: integer
+        isFlying:
+          type: boolean
+        timestamp:
+          type: integer
+          format: int64

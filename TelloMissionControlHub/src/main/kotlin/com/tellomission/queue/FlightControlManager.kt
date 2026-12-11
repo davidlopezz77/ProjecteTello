@@ -11,7 +11,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
-class FlightControlManager {
+class FlightControlManager(
+    private val flightQueueManager: FlightQueueManager,
+    private val onPilotGranted: suspend (String, String) -> Unit = { _, _ -> }
+) {
 
     private val mutex = Mutex()
 
@@ -24,27 +27,34 @@ class FlightControlManager {
     private var timeoutJob: Job? = null
 
     suspend fun requestControl(clientId: String): String? {
-        return mutex.withLock {
+        val token = mutex.withLock {
             if (activePilot != null) {
-                println("El dron ya está siendo controlado por otro cliente.")
+                flightQueueManager.enqueue(clientId)
+                println("$clientId queda esperando su turno.")
                 return@withLock null
             }
 
-            val token = UUID.randomUUID().toString()
-
-            activePilot = clientId
-            activeToken = token
-
-            println("Control concedido a $clientId.")
-            println("La sesión finalizará en 60 segundos.")
-
-            timeoutJob = scope.launch {
-                delay(60_000)
-                expireSession(token)
-            }
-
-            token
+            createSession(clientId)
         }
+
+        return token
+    }
+
+    private fun createSession(clientId: String): String {
+        val token = UUID.randomUUID().toString()
+
+        activePilot = clientId
+        activeToken = token
+
+        println("Control concedido a $clientId.")
+        println("La sesión finalizará en 60 segundos.")
+
+        timeoutJob = scope.launch {
+            delay(60_000)
+            expireSession(token)
+        }
+
+        return token
     }
 
     suspend fun isAuthorized(token: String): Boolean {
@@ -54,29 +64,63 @@ class FlightControlManager {
     }
 
     suspend fun releaseControl(token: String): Boolean {
-        return mutex.withLock {
+        val released = mutex.withLock {
             if (activeToken != token) {
                 return@withLock false
             }
 
             timeoutJob?.cancel()
+            timeoutJob = null
             activePilot = null
             activeToken = null
 
             println("Control de vuelo liberado.")
             true
         }
+
+        if (released) {
+            grantNextPilot()
+        }
+
+        return released
     }
 
     private suspend fun expireSession(token: String) {
-        mutex.withLock {
-            if (activeToken == token) {
-                println("Tiempo agotado. Sesión de vuelo finalizada.")
-
-                activePilot = null
-                activeToken = null
-                timeoutJob = null
+        val expired = mutex.withLock {
+            if (activeToken != token) {
+                return@withLock false
             }
+
+            println("Tiempo agotado. Sesión de vuelo finalizada.")
+
+            activePilot = null
+            activeToken = null
+            timeoutJob = null
+
+            true
+        }
+
+        if (expired) {
+            grantNextPilot()
+        }
+    }
+
+    private suspend fun grantNextPilot() {
+        val nextPilot = mutex.withLock {
+            if (activePilot != null) {
+                return@withLock null
+            }
+
+            val clientId = flightQueueManager.tryNextPilot()
+                ?: return@withLock null
+
+            val token = createSession(clientId)
+
+            clientId to token
+        }
+
+        if (nextPilot != null) {
+            onPilotGranted(nextPilot.first, nextPilot.second)
         }
     }
 
