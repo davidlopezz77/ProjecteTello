@@ -7,12 +7,12 @@ import com.tellomission.simulation.SimulatorProcessManager
 class DroneManager {
 
     private val simulator = SimulatorProcessManager()
-
     private val realConnection = TelloConnection()
 
-    private var activeConnection: TelloConnection? = null
-
     var mode: DroneMode = DroneMode.SIMULATION
+        private set
+
+    var droneIp: String = "127.0.0.1"
         private set
 
     fun initialize(): DroneMode {
@@ -24,7 +24,7 @@ class DroneManager {
             println("DJI Tello detectado.")
             println("Modo Real activado.")
 
-            activeConnection = realConnection
+            droneIp = "192.168.10.1"
 
             DroneMode.REAL
 
@@ -33,12 +33,18 @@ class DroneManager {
             println("DJI Tello no detectado.")
             println("Activando modo Simulacion...")
 
-            simulator.startSimulator()
+            val started = simulator.startSimulator()
 
-            activeConnection = TelloConnection("127.0.0.1")
+            if (!started) {
+                error("No se ha podido iniciar el simulador.")
+            }
+
+            droneIp = "127.0.0.1"
 
             DroneMode.SIMULATION
         }
+
+        println("IP del dron: $droneIp")
 
         return mode
     }

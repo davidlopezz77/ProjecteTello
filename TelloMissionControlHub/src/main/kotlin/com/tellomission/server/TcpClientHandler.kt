@@ -1,6 +1,8 @@
+
 package com.tellomission.server
 
 import com.tellomission.api.JsonConfig
+import com.tellomission.drone.FlightCommandManager
 import com.tellomission.model.TcpMessage
 import com.tellomission.queue.FlightControlManager
 import com.tellomission.security.AuthenticationManager
@@ -12,7 +14,8 @@ import javax.net.ssl.SSLSocket
 class TcpClientHandler(
     private val authenticationManager: AuthenticationManager,
     private val clientRegistry: TcpClientRegistry,
-    private val controlManager: FlightControlManager
+    private val controlManager: FlightControlManager,
+    private val flightCommandManager: FlightCommandManager
 ) {
 
     fun handle(clientSocket: SSLSocket) {
@@ -27,6 +30,7 @@ class TcpClientHandler(
                 var message: String?
 
                 while (reader.readLine().also { message = it } != null) {
+
                     val result = try {
                         val request = JsonConfig.json.decodeFromString<TcpMessage>(
                             message!!
@@ -59,10 +63,12 @@ class TcpClientHandler(
 
             } catch (e: Exception) {
                 println("Conexión con cliente finalizada: ${e.message}")
+
             } finally {
                 authenticatedClientId?.let {
                     clientRegistry.unregister(it)
                 }
+
                 println("Cliente desconectado.")
             }
         }
@@ -84,7 +90,8 @@ class TcpClientHandler(
 
                 Pair(
                     TcpMessage(
-                        type = if (success) "REGISTER_SUCCESS" else "REGISTER_FAILED"
+                        type = if (success) "REGISTER_SUCCESS"
+                        else "REGISTER_FAILED"
                     ),
                     clientId
                 )
@@ -132,6 +139,28 @@ class TcpClientHandler(
                         clientId
                     )
                 }
+            }
+
+            "COMMAND" -> {
+                if (clientId == null) {
+                    return Pair(TcpMessage(type = "AUTH_REQUIRED"), null)
+                }
+
+                val command = request.command ?: ""
+                val token = request.token ?: ""
+
+                val success = flightCommandManager.executeCommand(
+                    command,
+                    token
+                )
+
+                Pair(
+                    TcpMessage(
+                        type = if (success) "COMMAND_ACCEPTED"
+                        else "COMMAND_REJECTED"
+                    ),
+                    clientId
+                )
             }
 
             "RELEASE_CONTROL" -> {

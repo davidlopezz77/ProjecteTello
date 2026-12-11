@@ -1,21 +1,33 @@
 
 package com.tellomission.simulation
 
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
 class SimulatorProcessManager {
 
     private var process: Process? = null
 
-    fun startSimulator() {
+    @Synchronized
+    fun startSimulator(): Boolean {
 
-        if (process != null && process!!.isAlive) {
+        if (process?.isAlive == true) {
             println("El simulador ya está en ejecución.")
-            return
+            return true
         }
 
-        try {
+        return try {
 
-            val javaPath = System.getProperty("java.home") +
-                    "/bin/java"
+            val javaExecutable = if (
+                System.getProperty("os.name").lowercase().contains("win")
+            ) "java.exe" else "java"
+
+            val javaPath = File(
+                System.getProperty("java.home"),
+                "bin/$javaExecutable"
+            ).absolutePath
 
             val classpath = System.getProperty("java.class.path")
 
@@ -27,56 +39,101 @@ class SimulatorProcessManager {
             )
 
             val processBuilder = ProcessBuilder(command)
-
             processBuilder.redirectErrorStream(true)
 
-            process = processBuilder.start()
+            val simulatorProcess = processBuilder.start()
+            process = simulatorProcess
 
-            println("Simulador iniciado correctamente.")
+            val startupSignal = CountDownLatch(1)
 
-            // Lectura de la salida del proceso hijo
-            Thread {
+            println("Proceso del simulador iniciado. Esperando disponibilidad...")
 
-                process?.inputStream?.bufferedReader()?.use { reader ->
+            thread(name = "Simulator-Output", isDaemon = true) {
 
-                    var line = reader.readLine()
+                simulatorProcess.inputStream
+                    .bufferedReader()
+                    .use { reader ->
 
-                    while (line != null) {
-                        println("[SIMULADOR] $line")
-                        line = reader.readLine()
+                        var line = reader.readLine()
+
+                        while (line != null) {
+
+                            println("[SIMULADOR] $line")
+
+                            if (line.contains("Simulador UDP iniciado.")) {
+                                startupSignal.countDown()
+                            }
+
+                            line = reader.readLine()
+                        }
                     }
-                }
+            }
 
-            }.apply {
-                isDaemon = true
-                start()
+            val ready = startupSignal.await(5, TimeUnit.SECONDS)
+
+            if (ready && simulatorProcess.isAlive) {
+
+                println("Simulador iniciado y preparado correctamente.")
+                true
+
+            } else {
+
+                println("Error: el simulador no ha podido inicializarse.")
+
+                stopProcess(simulatorProcess)
+                process = null
+
+                false
             }
 
         } catch (e: Exception) {
+
             println("Error al iniciar el simulador: ${e.message}")
+
+            process?.let { stopProcess(it) }
+            process = null
+
+            false
         }
     }
 
+    @Synchronized
     fun stopSimulator() {
 
         val currentProcess = process
 
-        if (currentProcess != null && currentProcess.isAlive) {
+        if (currentProcess != null) {
+
+            stopProcess(currentProcess)
+            process = null
+
+        } else {
+
+            println("El simulador no está en ejecución.")
+        }
+    }
+
+    private fun stopProcess(currentProcess: Process) {
+
+        if (currentProcess.isAlive) {
 
             println("Deteniendo simulador...")
 
             currentProcess.destroy()
 
-            if (!currentProcess.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+            if (!currentProcess.waitFor(3, TimeUnit.SECONDS)) {
+
+                println("El simulador no responde. Forzando cierre...")
+
                 currentProcess.destroyForcibly()
+                currentProcess.waitFor()
             }
 
             println("Simulador detenido correctamente.")
 
         } else {
-            println("El simulador no está en ejecución.")
-        }
 
-        process = null
+            println("El proceso del simulador ya había finalizado.")
+        }
     }
 }

@@ -43,9 +43,9 @@ object TelloSimulator {
                     if (address != null) {
 
                         val telemetry = if (flying) {
-                            "bat:100;h:100;tof:10;vgx:0;vgy:0;vgz:0"
+                            "bat:100;h:100;tof:10;vgx:0;vgy:0;vgz:0;templ:60;temph:65"
                         } else {
-                            "bat:100;h:0;tof:0;vgx:0;vgy:0;vgz:0"
+                            "bat:100;h:0;tof:0;vgx:0;vgy:0;vgz:0;templ:60;temph:65"
                         }
 
                         val data = telemetry.toByteArray()
