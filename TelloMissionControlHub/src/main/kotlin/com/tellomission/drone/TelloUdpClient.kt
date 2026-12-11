@@ -1,3 +1,4 @@
+
 package com.tellomission.drone
 
 import java.net.DatagramPacket
@@ -9,6 +10,7 @@ class TelloUdpClient(
 ) {
 
     private val droneAddress = InetAddress.getByName(droneIp)
+
     private val commandPort = 8889
     private val telemetryPort = 8890
 
@@ -16,15 +18,21 @@ class TelloUdpClient(
     private var telemetrySocket: DatagramSocket? = null
 
     fun open() {
+
+        if (commandSocket != null) {
+            return
+        }
+
         commandSocket = DatagramSocket()
         telemetrySocket = DatagramSocket(telemetryPort)
 
         commandSocket?.soTimeout = 2000
 
-        println("Conexión UDP preparada.")
+        println("Conexión UDP preparada con $droneIp.")
     }
 
     fun sendCommand(command: String) {
+
         val socket = commandSocket
             ?: throw IllegalStateException("La conexión UDP no está abierta.")
 
@@ -38,9 +46,12 @@ class TelloUdpClient(
         )
 
         socket.send(packet)
+
+        println("Comando enviado: $command a $droneIp:$commandPort")
     }
 
     fun receiveResponse(): String {
+
         val socket = commandSocket
             ?: throw IllegalStateException("La conexión UDP no está abierta.")
 
@@ -53,6 +64,7 @@ class TelloUdpClient(
     }
 
     fun receiveTelemetry(): String {
+
         val socket = telemetrySocket
             ?: throw IllegalStateException("La conexión UDP no está abierta.")
 
@@ -65,6 +77,7 @@ class TelloUdpClient(
     }
 
     fun close() {
+
         commandSocket?.close()
         telemetrySocket?.close()
 
