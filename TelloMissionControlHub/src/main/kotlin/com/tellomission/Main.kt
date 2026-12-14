@@ -6,6 +6,7 @@ import com.tellomission.drone.FlightCommandManager
 import com.tellomission.drone.TelemetryReceiver
 import com.tellomission.drone.TelloTelemetryParser
 import com.tellomission.drone.TelloUdpClient
+import com.tellomission.model.DroneMode
 import com.tellomission.model.TcpMessage
 import com.tellomission.queue.FlightControlManager
 import com.tellomission.queue.FlightQueueManager
@@ -123,6 +124,28 @@ fun main() {
         } catch (e: Exception) {
             println("No se ha podido ejecutar el aterrizaje: ${e.message}")
         }
+    }
+
+    // PRUEBA DEL WATCHDOG (solo simulador)
+    if (mode == DroneMode.SIMULATION) {
+
+        Thread.sleep(2000)
+
+        println("\n===== PRUEBA WATCHDOG =====")
+        println("Desactivando telemetría del simulador...")
+
+        udpClient.sendCommand("telemetryoff")
+        println("Respuesta: ${udpClient.receiveResponse()}")
+
+        println("Esperando la activación del watchdog...")
+
+        // Damos tiempo suficiente para que detecte la pérdida.
+        Thread.sleep(8000)
+
+        println("Reactivando telemetría...")
+
+        udpClient.sendCommand("telemetryon")
+        println("Respuesta: ${udpClient.receiveResponse()}")
     }
 
     // Cierre ordenado del servidor

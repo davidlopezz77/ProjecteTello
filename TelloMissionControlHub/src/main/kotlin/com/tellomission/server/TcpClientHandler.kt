@@ -48,7 +48,7 @@ class TcpClientHandler(
                         println("Error procesando mensaje: ${e.message}")
 
                         authenticatedClientId?.let {
-                            clientRegistry.unregister(it)
+                            clientRegistry.unregister(it, writer)
                         }
 
                         Pair(TcpMessage(type = "ERROR"), null)
@@ -56,9 +56,11 @@ class TcpClientHandler(
 
                     authenticatedClientId = result.second
 
-                    writer.write(JsonConfig.json.encodeToString(result.first))
-                    writer.newLine()
-                    writer.flush()
+                    synchronized(writer) {
+                        writer.write(JsonConfig.json.encodeToString(result.first))
+                        writer.newLine()
+                        writer.flush()
+                    }
                 }
 
             } catch (e: Exception) {
@@ -66,9 +68,8 @@ class TcpClientHandler(
 
             } finally {
                 authenticatedClientId?.let {
-                    clientRegistry.unregister(it)
+                    clientRegistry.unregister(it, writer)
                 }
-
                 println("Cliente desconectado.")
             }
         }

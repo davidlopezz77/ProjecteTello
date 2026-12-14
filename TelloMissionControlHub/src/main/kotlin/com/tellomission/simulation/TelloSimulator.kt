@@ -8,11 +8,14 @@ import kotlin.concurrent.thread
 
 object TelloSimulator {
 
-    private const val PORT = 8889
+    private const val PORT = 8888 + 1
     private const val TELEMETRY_PORT = 8890
 
     @Volatile
     private var flying = false
+
+    @Volatile
+    private var telemetryEnabled = true
 
     @Volatile
     private var clientAddress: InetAddress? = null
@@ -40,7 +43,7 @@ object TelloSimulator {
                 try {
                     val address = clientAddress
 
-                    if (address != null) {
+                    if (address != null && telemetryEnabled) {
 
                         val telemetry = if (flying) {
                             "bat:100;h:100;tof:10;vgx:0;vgy:0;vgz:0;templ:60;temph:65"
@@ -117,6 +120,19 @@ object TelloSimulator {
                     "speed?" -> "50"
 
                     "streamon", "streamoff" -> "ok"
+
+                    // Comandos de prueba del watchdog
+                    "telemetryoff" -> {
+                        telemetryEnabled = false
+                        println("Telemetria desactivada.")
+                        "ok"
+                    }
+
+                    "telemetryon" -> {
+                        telemetryEnabled = true
+                        println("Telemetria reactivada.")
+                        "ok"
+                    }
 
                     else -> "error"
                 }
