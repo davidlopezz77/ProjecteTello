@@ -1,3 +1,4 @@
+
 package com.tellomission
 
 import com.tellomission.api.ApiServer
@@ -60,7 +61,7 @@ fun main() {
     udpClient.sendCommand("command")
     println("Respuesta SDK: ${udpClient.receiveResponse()}")
 
-    if (mode.name == "REAL") {
+    if (mode == DroneMode.REAL) {
         udpClient.sendCommand("port 8889 8890")
         println("Configuración de telemetría: ${udpClient.receiveResponse()}")
     }
@@ -68,7 +69,8 @@ fun main() {
     // Gestión de comandos de vuelo
     val flightCommandManager = FlightCommandManager(
         udpClient,
-        controlManager
+        controlManager,
+        historyManager
     )
 
     // Autenticación y servidor TCP
@@ -77,8 +79,15 @@ fun main() {
     val password = System.getenv("TELLO_KEYSTORE_PASSWORD")
         ?: error("No se ha configurado TELLO_KEYSTORE_PASSWORD")
 
+    // Cargar certificado TLS
+    val keystoreFile = File("certificates/tello-server-new.p12")
+
+    check(keystoreFile.isFile) {
+        "No se encuentra el certificado del servidor: ${keystoreFile.absolutePath}"
+    }
+
     val sslContext = SslContextProvider(
-        File("C:/Users/03dal/Desktop/GitProjecteTello/ProjecteTello/certificates/tello-server.p12"),
+        keystoreFile,
         password.toCharArray()
     ).createContext()
 
@@ -124,28 +133,6 @@ fun main() {
         } catch (e: Exception) {
             println("No se ha podido ejecutar el aterrizaje: ${e.message}")
         }
-    }
-
-    // PRUEBA DEL WATCHDOG (solo simulador)
-    if (mode == DroneMode.SIMULATION) {
-
-        Thread.sleep(2000)
-
-        println("\n===== PRUEBA WATCHDOG =====")
-        println("Desactivando telemetría del simulador...")
-
-        udpClient.sendCommand("telemetryoff")
-        println("Respuesta: ${udpClient.receiveResponse()}")
-
-        println("Esperando la activación del watchdog...")
-
-        // Damos tiempo suficiente para que detecte la pérdida.
-        Thread.sleep(8000)
-
-        println("Reactivando telemetría...")
-
-        udpClient.sendCommand("telemetryon")
-        println("Respuesta: ${udpClient.receiveResponse()}")
     }
 
     // Cierre ordenado del servidor

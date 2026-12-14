@@ -1,10 +1,14 @@
+
 package com.tellomission.drone
 
+import com.tellomission.model.CommandHistoryEntry
 import com.tellomission.queue.FlightControlManager
+import com.tellomission.server.CommandHistoryManager
 
 class FlightCommandManager(
     private val udpClient: TelloUdpClient,
-    private val controlManager: FlightControlManager
+    private val controlManager: FlightControlManager,
+    private val historyManager: CommandHistoryManager
 ) {
 
     suspend fun executeCommand(
@@ -16,6 +20,9 @@ class FlightCommandManager(
             println("Orden rechazada: token no válido.")
             return false
         }
+
+        val clientId = controlManager.getActivePilot()
+            ?: return false
 
         val allowedCommands = setOf(
             "takeoff",
@@ -32,14 +39,49 @@ class FlightCommandManager(
         )
 
         if (command !in allowedCommands) {
+
             println("Orden rechazada: comando no permitido.")
+
+            historyManager.addEntry(
+                CommandHistoryEntry(
+                    clientId = clientId,
+                    command = command,
+                    successful = false
+                )
+            )
+
             return false
         }
 
-        udpClient.sendCommand(command)
+        return try {
 
-        println("Orden enviada al dron: $command")
+            udpClient.sendCommand(command)
 
-        return true
+            historyManager.addEntry(
+                CommandHistoryEntry(
+                    clientId = clientId,
+                    command = command,
+                    successful = true
+                )
+            )
+
+            println("Orden enviada al dron: $command")
+
+            true
+
+        } catch (e: Exception) {
+
+            historyManager.addEntry(
+                CommandHistoryEntry(
+                    clientId = clientId,
+                    command = command,
+                    successful = false
+                )
+            )
+
+            println("Error al enviar la orden: ${e.message}")
+
+            false
+        }
     }
 }

@@ -1,6 +1,6 @@
+
 package com.tellomission.server
 
-import java.net.ServerSocket
 import java.net.SocketException
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
@@ -11,56 +11,97 @@ class TcpServer(
     private val port: Int = 9090
 ) {
 
+    @Volatile
     private var serverSocket: SSLServerSocket? = null
+
+    @Volatile
     private var running = false
 
     fun start(onClientConnected: (SSLSocket) -> Unit) {
+
         if (running) {
             println("El servidor TCP ya está iniciado.")
             return
         }
 
+        var listeningSocket: SSLServerSocket? = null
+
         try {
-            serverSocket = sslContext.serverSocketFactory
+            val newServerSocket = sslContext.serverSocketFactory
                 .createServerSocket(port) as SSLServerSocket
 
+            listeningSocket = newServerSocket
+            serverSocket = newServerSocket
             running = true
 
             println("Servidor TCP seguro iniciado en el puerto $port.")
 
             while (running) {
                 try {
-                    val clientSocket = serverSocket!!.accept() as SSLSocket
+                    val clientSocket = newServerSocket.accept() as SSLSocket
 
-                    println("Nuevo cliente conectado: ${clientSocket.inetAddress.hostAddress}")
+                    println(
+                        "Nuevo cliente conectado: ${clientSocket.inetAddress.hostAddress}"
+                    )
 
-                    Thread {
+                    val clientThread = Thread({
+
                         try {
-                            clientSocket.startHandshake()
-                            onClientConnected(clientSocket)
+                            clientSocket.use { socket ->
+                                // Establecer la conexión TLS.
+                                socket.startHandshake()
+
+                                // Entregar el socket al gestor del cliente.
+                                onClientConnected(socket)
+                            }
+
                         } catch (e: Exception) {
-                            println("Error en la conexión del cliente: ${e.message}")
-                            clientSocket.close()
+                            println(
+                                "Error en la conexión del cliente: ${e.message}"
+                            )
                         }
-                    }.start()
+
+                    }, "Tello-TCP-Client-${clientSocket.inetAddress.hostAddress}")
+
+                    clientThread.isDaemon = true
+                    clientThread.start()
 
                 } catch (e: SocketException) {
+
                     if (running) {
                         println("Error en el socket TCP: ${e.message}")
                     }
+
+                    break
                 }
             }
 
         } catch (e: Exception) {
             println("Error al iniciar el servidor TCP: ${e.message}")
-            stop()
+
+        } finally {
+            running = false
+
+            try {
+                listeningSocket?.close()
+            } catch (e: Exception) {
+                println("Error cerrando el socket del servidor: ${e.message}")
+            }
+
+            serverSocket = null
         }
     }
 
     fun stop() {
         running = false
-        serverSocket?.close()
-        serverSocket = null
+
+        try {
+            serverSocket?.close()
+        } catch (e: Exception) {
+            println("Error deteniendo el servidor TCP: ${e.message}")
+        } finally {
+            serverSocket = null
+        }
 
         println("Servidor TCP detenido.")
     }

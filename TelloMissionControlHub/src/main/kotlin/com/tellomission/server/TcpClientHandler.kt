@@ -70,6 +70,7 @@ class TcpClientHandler(
                 authenticatedClientId?.let {
                     clientRegistry.unregister(it, writer)
                 }
+
                 println("Cliente desconectado.")
             }
         }
@@ -121,65 +122,95 @@ class TcpClientHandler(
 
             "REQUEST_CONTROL" -> {
                 if (clientId == null) {
-                    return Pair(TcpMessage(type = "AUTH_REQUIRED"), null)
-                }
-
-                val token = controlManager.requestControl(clientId)
-
-                if (token != null) {
-                    Pair(
-                        TcpMessage(
-                            type = "PILOT_GRANTED",
-                            token = token
-                        ),
-                        clientId
-                    )
+                    Pair(TcpMessage(type = "AUTH_REQUIRED"), null)
                 } else {
-                    Pair(
-                        TcpMessage(type = "WAITING_FOR_TURN"),
-                        clientId
-                    )
+                    val token = controlManager.requestControl(clientId)
+
+                    if (token != null) {
+                        Pair(
+                            TcpMessage(
+                                type = "PILOT_GRANTED",
+                                token = token
+                            ),
+                            clientId
+                        )
+                    } else {
+                        Pair(
+                            TcpMessage(type = "WAITING_FOR_TURN"),
+                            clientId
+                        )
+                    }
                 }
             }
 
             "COMMAND" -> {
                 if (clientId == null) {
-                    return Pair(TcpMessage(type = "AUTH_REQUIRED"), null)
+
+                    Pair(
+                        TcpMessage(type = "AUTH_REQUIRED"),
+                        null
+                    )
+
+                } else if (controlManager.getActivePilot() != clientId) {
+
+                    println("Orden rechazada: $clientId no tiene el control.")
+
+                    Pair(
+                        TcpMessage(type = "COMMAND_REJECTED"),
+                        clientId
+                    )
+
+                } else {
+
+                    val command = request.command ?: ""
+                    val token = request.token ?: ""
+
+                    val success = flightCommandManager.executeCommand(
+                        command,
+                        token
+                    )
+
+                    Pair(
+                        TcpMessage(
+                            type = if (success) "COMMAND_ACCEPTED"
+                            else "COMMAND_REJECTED"
+                        ),
+                        clientId
+                    )
                 }
-
-                val command = request.command ?: ""
-                val token = request.token ?: ""
-
-                val success = flightCommandManager.executeCommand(
-                    command,
-                    token
-                )
-
-                Pair(
-                    TcpMessage(
-                        type = if (success) "COMMAND_ACCEPTED"
-                        else "COMMAND_REJECTED"
-                    ),
-                    clientId
-                )
             }
 
             "RELEASE_CONTROL" -> {
                 if (clientId == null) {
-                    return Pair(TcpMessage(type = "AUTH_REQUIRED"), null)
+
+                    Pair(
+                        TcpMessage(type = "AUTH_REQUIRED"),
+                        null
+                    )
+
+                } else if (controlManager.getActivePilot() != clientId) {
+
+                    println("Liberación rechazada: $clientId no tiene el control.")
+
+                    Pair(
+                        TcpMessage(type = "RELEASE_REJECTED"),
+                        clientId
+                    )
+
+                } else {
+
+                    val token = request.token ?: ""
+
+                    val released = controlManager.releaseControl(token)
+
+                    Pair(
+                        TcpMessage(
+                            type = if (released) "CONTROL_RELEASED"
+                            else "RELEASE_REJECTED"
+                        ),
+                        clientId
+                    )
                 }
-
-                val token = request.token ?: ""
-
-                val released = controlManager.releaseControl(token)
-
-                Pair(
-                    TcpMessage(
-                        type = if (released) "CONTROL_RELEASED"
-                        else "RELEASE_REJECTED"
-                    ),
-                    clientId
-                )
             }
 
             else -> Pair(

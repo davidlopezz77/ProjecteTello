@@ -32,6 +32,11 @@ class TcpClientConnection(
             val newSocket =
                 sslContext.socketFactory.createSocket() as SSLSocket
 
+// Verificar la identidad del servidor durante el handshake TLS.
+            val sslParameters = newSocket.sslParameters
+            sslParameters.endpointIdentificationAlgorithm = "HTTPS"
+            newSocket.sslParameters = sslParameters
+
             newSocket.connect(InetSocketAddress(host, port), 5000)
             newSocket.startHandshake()
 

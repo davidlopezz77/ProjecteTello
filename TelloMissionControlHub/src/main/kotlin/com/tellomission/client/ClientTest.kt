@@ -7,7 +7,7 @@ import java.io.File
 fun main() {
 
     println("======================================")
-    println("       TELLO FIFO CONCURRENCY TEST")
+    println("    PRUEBAS DE SEGURIDAD Y FIFO")
     println("======================================")
 
     var pilot1: TcpClientConnection? = null
@@ -22,10 +22,10 @@ fun main() {
             trustStorePassword = password.toCharArray()
         ).createContext()
 
-        // Crear las dos conexiones.
         pilot1 = TcpClientConnection(sslContext)
         pilot2 = TcpClientConnection(sslContext)
 
+        // CONEXIONES
         println("\n--- CONEXIONES ---")
 
         check(pilot1.connect()) {
@@ -38,7 +38,7 @@ fun main() {
 
         println("Los dos pilotos están conectados.")
 
-        // PILOTO 1: iniciar sesión.
+        // AUTENTICACIÓN PILOTO 1
         println("\n--- AUTENTICACIÓN PILOTO 1 ---")
 
         val login1 = pilot1.sendMessage(
@@ -55,7 +55,7 @@ fun main() {
 
         println("Piloto1 autenticado.")
 
-        // PILOTO 2: intentar iniciar sesión.
+        // AUTENTICACIÓN PILOTO 2
         println("\n--- AUTENTICACIÓN PILOTO 2 ---")
 
         var login2 = pilot2.sendMessage(
@@ -68,7 +68,7 @@ fun main() {
 
         if (login2?.type != "LOGIN_SUCCESS") {
 
-            println("Piloto2 no existe. Intentando registrarlo...")
+            println("Registrando piloto2...")
 
             val register2 = pilot2.sendMessage(
                 TcpMessage(
@@ -77,8 +77,6 @@ fun main() {
                     password = "123456"
                 )
             )
-
-            println("Registro: ${register2?.type}")
 
             check(register2?.type == "REGISTER_SUCCESS") {
                 "No se pudo registrar piloto2."
@@ -99,7 +97,7 @@ fun main() {
 
         println("Piloto2 autenticado.")
 
-        // PILOTO 1: solicitar el control.
+        // PILOTO 1 SOLICITA EL CONTROL
         println("\n--- SOLICITUD DE CONTROL PILOTO 1 ---")
 
         val control1 = pilot1.sendMessage(
@@ -114,9 +112,8 @@ fun main() {
             ?: error("Piloto1 no ha recibido su token.")
 
         println("Piloto1 tiene el control.")
-        println("Token: $token1")
 
-        // PILOTO 2: solicitar el control.
+        // PILOTO 2 QUEDA EN COLA
         println("\n--- SOLICITUD DE CONTROL PILOTO 2 ---")
 
         val control2 = pilot2.sendMessage(
@@ -129,15 +126,110 @@ fun main() {
 
         println("Piloto2 está esperando en la cola.")
 
-        // PILOTO 1: mantener el control hasta que expire la sesión.
-        println("\n--- ESPERANDO TIMEOUT DE PILOTO 1 ---")
+        // PRUEBA 1: PILOTO 2 INTENTA EJECUTAR COMANDOS
+        println("\n--- PRUEBA 1: PILOTO SIN CONTROL ---")
 
-        println("Piloto1 mantiene el control.")
-        println("La sesión expirará automáticamente en 60 segundos.")
-        println("Esperando la concesión automática a piloto2...")
+        val unauthorizedCommand = pilot2.sendMessage(
+            TcpMessage(
+                type = "COMMAND",
+                command = "takeoff",
+                token = token1
+            )
+        )
 
-        // PILOTO 2: esperar la concesión automática.
-        println("\n--- CONCESIÓN AUTOMÁTICA PILOTO 2 ---")
+        check(unauthorizedCommand?.type == "COMMAND_REJECTED") {
+            "ERROR: un piloto sin control ha podido ejecutar comandos."
+        }
+
+        println("Correcto: piloto2 no puede ejecutar comandos.")
+
+        // PRUEBA 2: PILOTO 2 INTENTA LIBERAR EL CONTROL
+        println("\n--- PRUEBA 2: LIBERACIÓN NO AUTORIZADA ---")
+
+        val unauthorizedRelease = pilot2.sendMessage(
+            TcpMessage(
+                type = "RELEASE_CONTROL",
+                token = token1
+            )
+        )
+
+        check(unauthorizedRelease?.type == "RELEASE_REJECTED") {
+            "ERROR: piloto2 ha podido liberar el control de piloto1."
+        }
+
+        println("Correcto: piloto2 no puede liberar la sesión de piloto1.")
+
+        // PRUEBA 3: TOKEN INCORRECTO
+        println("\n--- PRUEBA 3: TOKEN INCORRECTO ---")
+
+        val invalidTokenResponse = pilot1.sendMessage(
+            TcpMessage(
+                type = "COMMAND",
+                command = "takeoff",
+                token = "token-incorrecto"
+            )
+        )
+
+        check(invalidTokenResponse?.type == "COMMAND_REJECTED") {
+            "ERROR: se ha aceptado un token incorrecto."
+        }
+
+        println("Correcto: el servidor ha rechazado el token.")
+
+        // PRUEBA 4: COMANDO NO PERMITIDO
+        println("\n--- PRUEBA 4: COMANDO NO PERMITIDO ---")
+
+        val invalidCommandResponse = pilot1.sendMessage(
+            TcpMessage(
+                type = "COMMAND",
+                command = "dance",
+                token = token1
+            )
+        )
+
+        check(invalidCommandResponse?.type == "COMMAND_REJECTED") {
+            "ERROR: se ha aceptado un comando no permitido."
+        }
+
+        println("Correcto: el comando dance ha sido rechazado.")
+
+        // COMPROBAR QUE LOS COMANDOS VÁLIDOS SIGUEN FUNCIONANDO
+        println("\n--- PRUEBA DE COMANDOS VÁLIDOS ---")
+
+        val takeoffResponse = pilot1.sendMessage(
+            TcpMessage(
+                type = "COMMAND",
+                command = "takeoff",
+                token = token1
+            )
+        )
+
+        check(takeoffResponse?.type == "COMMAND_ACCEPTED") {
+            "Error ejecutando takeoff."
+        }
+
+        println("Takeoff aceptado.")
+
+        Thread.sleep(2000)
+
+        val landResponse = pilot1.sendMessage(
+            TcpMessage(
+                type = "COMMAND",
+                command = "land",
+                token = token1
+            )
+        )
+
+        check(landResponse?.type == "COMMAND_ACCEPTED") {
+            "Error ejecutando land."
+        }
+
+        println("Land aceptado.")
+
+        // ESPERAR A QUE EXPIRE LA SESIÓN DE PILOTO 1
+        println("\n--- PRUEBA FIFO Y TIMEOUT ---")
+
+        println("Esperando la expiración automática de 60 segundos...")
 
         val granted2 = pilot2.waitForMessage(
             expectedType = "PILOT_GRANTED",
@@ -145,20 +237,19 @@ fun main() {
         )
 
         check(granted2 != null) {
-            "Piloto2 no ha recibido la concesión del control."
+            "Piloto2 no ha recibido el control automáticamente."
         }
 
         val token2 = granted2.token
             ?: error("Piloto2 no ha recibido su token.")
 
-        println("¡Piloto2 ha recibido el control!")
-        println("Token: $token2")
-
         check(token1 != token2) {
             "Los tokens de ambos pilotos no deberían coincidir."
         }
 
-        // PILOTO 2: liberar el control.
+        println("Correcto: piloto2 ha recibido el control.")
+
+        // PILOTO 2 LIBERA EL CONTROL
         println("\n--- LIBERACIÓN PILOTO 2 ---")
 
         val release2 = pilot2.sendMessage(
@@ -175,7 +266,7 @@ fun main() {
         println("Piloto2 ha liberado el control.")
 
         println("\n======================================")
-        println("       PRUEBA FIFO COMPLETADA")
+        println(" TODAS LAS PRUEBAS COMPLETADAS")
         println("======================================")
 
     } catch (e: Exception) {
