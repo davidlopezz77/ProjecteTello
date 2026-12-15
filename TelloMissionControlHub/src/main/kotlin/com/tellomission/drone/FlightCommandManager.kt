@@ -1,4 +1,3 @@
-
 package com.tellomission.drone
 
 import com.tellomission.model.CommandHistoryEntry
@@ -55,19 +54,27 @@ class FlightCommandManager(
 
         return try {
 
-            udpClient.sendCommand(command)
+            println("Enviando comando al dron: $command")
+
+            val response = udpClient.sendCommandAndReceiveResponse(command)
+
+            val successful = response.equals("ok", ignoreCase = true)
 
             historyManager.addEntry(
                 CommandHistoryEntry(
                     clientId = clientId,
                     command = command,
-                    successful = true
+                    successful = successful
                 )
             )
 
-            println("Orden enviada al dron: $command")
+            if (successful) {
+                println("El dron ha confirmado el comando: $command")
+            } else {
+                println("El dron ha rechazado el comando: $response")
+            }
 
-            true
+            successful
 
         } catch (e: Exception) {
 
@@ -79,7 +86,7 @@ class FlightCommandManager(
                 )
             )
 
-            println("Error al enviar la orden: ${e.message}")
+            println("Error ejecutando el comando $command: ${e.message}")
 
             false
         }

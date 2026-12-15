@@ -1,4 +1,3 @@
-
 package com.tellomission
 
 import com.tellomission.api.ApiServer
@@ -7,7 +6,6 @@ import com.tellomission.drone.FlightCommandManager
 import com.tellomission.drone.TelemetryReceiver
 import com.tellomission.drone.TelloTelemetryParser
 import com.tellomission.drone.TelloUdpClient
-import com.tellomission.model.DroneMode
 import com.tellomission.model.TcpMessage
 import com.tellomission.queue.FlightControlManager
 import com.tellomission.queue.FlightQueueManager
@@ -58,8 +56,26 @@ fun main() {
     val udpClient = TelloUdpClient(droneManager.droneIp)
     udpClient.open()
 
-    udpClient.sendCommand("command")
-    println("Respuesta SDK: ${udpClient.receiveResponse()}")
+    // Activar SDK y comprobar respuesta
+    try {
+        val sdkResponse =
+            udpClient.sendCommandAndReceiveResponse("command")
+
+        println("Respuesta SDK: $sdkResponse")
+
+        check(sdkResponse.equals("ok", ignoreCase = true)) {
+            "El dron no ha confirmado la activación del SDK."
+        }
+
+    } catch (e: Exception) {
+        udpClient.close()
+        droneManager.stop()
+
+        throw IllegalStateException(
+            "No se ha podido establecer la comunicación con el dron.",
+            e
+        )
+    }
 
     // Gestión de comandos de vuelo
     val flightCommandManager = FlightCommandManager(
@@ -74,7 +90,7 @@ fun main() {
     val password = System.getenv("TELLO_KEYSTORE_PASSWORD")
         ?: error("No se ha configurado TELLO_KEYSTORE_PASSWORD")
 
-    // Cargar certificado TLS
+    // Cargar certificado TLS del servidor
     val keystoreFile = File("certificates/tello-server-new.p12")
 
     check(keystoreFile.isFile) {
@@ -123,10 +139,20 @@ fun main() {
     watchdogManager.start {
         try {
             println("Ejecutando aterrizaje de emergencia...")
-            udpClient.sendCommand("land")
-            udpClient.receiveResponse()
+
+            val response =
+                udpClient.sendCommandAndReceiveResponse("land")
+
+            if (response.equals("ok", ignoreCase = true)) {
+                println("Aterrizaje de emergencia confirmado por el dron.")
+            } else {
+                println("El dron no ha confirmado el aterrizaje: $response")
+            }
+
         } catch (e: Exception) {
-            println("No se ha podido ejecutar el aterrizaje: ${e.message}")
+            println(
+                "No se ha podido ejecutar el aterrizaje: ${e.message}"
+            )
         }
     }
 
