@@ -61,11 +61,6 @@ fun main() {
     udpClient.sendCommand("command")
     println("Respuesta SDK: ${udpClient.receiveResponse()}")
 
-    if (mode == DroneMode.REAL) {
-        udpClient.sendCommand("port 8889 8890")
-        println("Configuración de telemetría: ${udpClient.receiveResponse()}")
-    }
-
     // Gestión de comandos de vuelo
     val flightCommandManager = FlightCommandManager(
         udpClient,
