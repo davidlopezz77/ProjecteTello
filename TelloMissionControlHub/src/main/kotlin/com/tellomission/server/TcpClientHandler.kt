@@ -1,4 +1,3 @@
-
 package com.tellomission.server
 
 import com.tellomission.api.JsonConfig
@@ -9,6 +8,11 @@ import com.tellomission.security.AuthenticationManager
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.nio.charset.StandardCharsets
 import javax.net.ssl.SSLSocket
 
 class TcpClientHandler(
@@ -19,24 +23,40 @@ class TcpClientHandler(
 ) {
 
     fun handle(clientSocket: SSLSocket) {
+
         clientSocket.use { socket ->
 
-            val reader = socket.inputStream.bufferedReader()
-            val writer = socket.outputStream.bufferedWriter()
+            val reader = BufferedReader(
+                InputStreamReader(
+                    socket.inputStream,
+                    StandardCharsets.UTF_8
+                )
+            )
+
+            val writer = BufferedWriter(
+                OutputStreamWriter(
+                    socket.outputStream,
+                    StandardCharsets.UTF_8
+                )
+            )
 
             var authenticatedClientId: String? = null
 
             try {
-                var message: String?
 
-                while (reader.readLine().also { message = it } != null) {
+                while (true) {
 
+                    val message = reader.readLine() ?: break
+
+                    // Procesamos cada mensaje recibido.
                     val result = try {
+
                         val request = JsonConfig.json.decodeFromString<TcpMessage>(
-                            message!!
+                            message
                         )
 
                         runBlocking {
+
                             processMessage(
                                 request,
                                 writer,
@@ -45,30 +65,57 @@ class TcpClientHandler(
                         }
 
                     } catch (e: Exception) {
-                        println("Error procesando mensaje: ${e.message}")
 
-                        authenticatedClientId?.let {
-                            clientRegistry.unregister(it, writer)
-                        }
+                        println(
+                            "Error procesando mensaje: ${e.message}"
+                        )
 
-                        Pair(TcpMessage(type = "ERROR"), null)
+                        // Un mensaje incorrecto no elimina la sesión.
+                        Pair(
+                            TcpMessage(type = "ERROR"),
+                            authenticatedClientId
+                        )
                     }
 
+                    // Actualizamos el cliente autenticado.
                     authenticatedClientId = result.second
 
+                    // Respondemos al cliente.
                     synchronized(writer) {
-                        writer.write(JsonConfig.json.encodeToString(result.first))
+
+                        writer.write(
+                            JsonConfig.json.encodeToString(result.first)
+                        )
+
                         writer.newLine()
                         writer.flush()
                     }
                 }
 
             } catch (e: Exception) {
-                println("Conexión con cliente finalizada: ${e.message}")
+
+                println(
+                    "Conexión con cliente finalizada: ${e.message}"
+                )
 
             } finally {
-                authenticatedClientId?.let {
-                    clientRegistry.unregister(it, writer)
+
+                // Eliminamos el registro del cliente una sola vez.
+                authenticatedClientId?.let { clientId ->
+
+                    try {
+
+                        clientRegistry.unregister(
+                            clientId,
+                            writer
+                        )
+
+                    } catch (e: Exception) {
+
+                        println(
+                            "Error desconectando al cliente $clientId: ${e.message}"
+                        )
+                    }
                 }
 
                 println("Cliente desconectado.")
@@ -78,13 +125,15 @@ class TcpClientHandler(
 
     private suspend fun processMessage(
         request: TcpMessage,
-        writer: java.io.BufferedWriter,
+        writer: BufferedWriter,
         clientId: String?
     ): Pair<TcpMessage, String?> {
 
         return when (request.type.uppercase()) {
 
+            // REGISTRO DE USUARIO
             "REGISTER" -> {
+
                 val success = authenticationManager.register(
                     request.username ?: "",
                     request.password ?: ""
@@ -92,41 +141,77 @@ class TcpClientHandler(
 
                 Pair(
                     TcpMessage(
-                        type = if (success) "REGISTER_SUCCESS"
-                        else "REGISTER_FAILED"
+                        type = if (success) {
+                            "REGISTER_SUCCESS"
+                        } else {
+                            "REGISTER_FAILED"
+                        }
                     ),
                     clientId
                 )
             }
 
+            // INICIO DE SESIÓN
             "LOGIN" -> {
-                val username = request.username ?: ""
-                val password = request.password ?: ""
 
-                val success = authenticationManager.login(username, password)
+                // No permitimos cambiar de cuenta en una misma conexión.
+                if (clientId != null) {
 
-                if (success) {
-                    clientRegistry.register(username, writer)
-
-                    Pair(
-                        TcpMessage(type = "LOGIN_SUCCESS"),
-                        username
-                    )
-                } else {
                     Pair(
                         TcpMessage(type = "LOGIN_FAILED"),
                         clientId
                     )
+
+                } else {
+
+                    val username = request.username ?: ""
+                    val password = request.password ?: ""
+
+                    val success = authenticationManager.login(
+                        username,
+                        password
+                    )
+
+                    if (success) {
+
+                        clientRegistry.register(
+                            username,
+                            writer
+                        )
+
+                        println("Cliente autenticado: $username")
+
+                        Pair(
+                            TcpMessage(type = "LOGIN_SUCCESS"),
+                            username
+                        )
+
+                    } else {
+
+                        Pair(
+                            TcpMessage(type = "LOGIN_FAILED"),
+                            null
+                        )
+                    }
                 }
             }
 
+            // SOLICITUD DE CONTROL
             "REQUEST_CONTROL" -> {
+
                 if (clientId == null) {
-                    Pair(TcpMessage(type = "AUTH_REQUIRED"), null)
+
+                    Pair(
+                        TcpMessage(type = "AUTH_REQUIRED"),
+                        null
+                    )
+
                 } else {
+
                     val token = controlManager.requestControl(clientId)
 
                     if (token != null) {
+
                         Pair(
                             TcpMessage(
                                 type = "PILOT_GRANTED",
@@ -134,7 +219,9 @@ class TcpClientHandler(
                             ),
                             clientId
                         )
+
                     } else {
+
                         Pair(
                             TcpMessage(type = "WAITING_FOR_TURN"),
                             clientId
@@ -143,7 +230,9 @@ class TcpClientHandler(
                 }
             }
 
+            // EJECUCIÓN DE COMANDOS
             "COMMAND" -> {
+
                 if (clientId == null) {
 
                     Pair(
@@ -151,9 +240,13 @@ class TcpClientHandler(
                         null
                     )
 
-                } else if (controlManager.getActivePilot() != clientId) {
+                } else if (
+                    controlManager.getActivePilot() != clientId
+                ) {
 
-                    println("Orden rechazada: $clientId no tiene el control.")
+                    println(
+                        "Orden rechazada: $clientId no tiene el control."
+                    )
 
                     Pair(
                         TcpMessage(type = "COMMAND_REJECTED"),
@@ -172,15 +265,20 @@ class TcpClientHandler(
 
                     Pair(
                         TcpMessage(
-                            type = if (success) "COMMAND_ACCEPTED"
-                            else "COMMAND_REJECTED"
+                            type = if (success) {
+                                "COMMAND_ACCEPTED"
+                            } else {
+                                "COMMAND_REJECTED"
+                            }
                         ),
                         clientId
                     )
                 }
             }
 
+            // LIBERACIÓN DEL CONTROL
             "RELEASE_CONTROL" -> {
+
                 if (clientId == null) {
 
                     Pair(
@@ -188,9 +286,13 @@ class TcpClientHandler(
                         null
                     )
 
-                } else if (controlManager.getActivePilot() != clientId) {
+                } else if (
+                    controlManager.getActivePilot() != clientId
+                ) {
 
-                    println("Liberación rechazada: $clientId no tiene el control.")
+                    println(
+                        "Liberación rechazada: $clientId no tiene el control."
+                    )
 
                     Pair(
                         TcpMessage(type = "RELEASE_REJECTED"),
@@ -205,18 +307,25 @@ class TcpClientHandler(
 
                     Pair(
                         TcpMessage(
-                            type = if (released) "CONTROL_RELEASED"
-                            else "RELEASE_REJECTED"
+                            type = if (released) {
+                                "CONTROL_RELEASED"
+                            } else {
+                                "RELEASE_REJECTED"
+                            }
                         ),
                         clientId
                     )
                 }
             }
 
-            else -> Pair(
-                TcpMessage(type = "UNKNOWN_MESSAGE"),
-                clientId
-            )
+            // MENSAJE DESCONOCIDO
+            else -> {
+
+                Pair(
+                    TcpMessage(type = "UNKNOWN_MESSAGE"),
+                    clientId
+                )
+            }
         }
     }
 }

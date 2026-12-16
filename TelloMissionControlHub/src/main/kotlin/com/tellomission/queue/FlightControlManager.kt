@@ -1,6 +1,6 @@
-
 package com.tellomission.queue
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,37 +25,60 @@ class FlightControlManager(
 
     private var activePilot: String? = null
     private var activeToken: String? = null
+
+    @Volatile
     private var timeoutJob: Job? = null
 
+    @Volatile
+    private var stopped = false
+
+    /**
+     * Solicita el control del dron.
+     */
     suspend fun requestControl(clientId: String): String? {
+
         return mutex.withLock {
-            if (clientId.isBlank()) {
+
+            if (stopped || clientId.isBlank()) {
                 return@withLock null
             }
 
-            // Evitar solicitudes duplicadas del piloto activo.
+            // Evitamos solicitudes duplicadas del piloto activo.
             if (activePilot == clientId) {
+
                 println("$clientId ya tiene el control del dron.")
+
                 return@withLock activeToken
             }
 
-            // Si ya está esperando, no volver a añadirlo.
+            // Evitamos introducir dos veces al mismo cliente en la cola.
             if (flightQueueManager.getWaitingClients().contains(clientId)) {
+
                 println("$clientId ya está en la cola.")
+
                 return@withLock null
             }
 
+            // Si existe otro piloto, añadimos al cliente a la cola.
             if (activePilot != null) {
+
                 flightQueueManager.enqueue(clientId)
+
                 println("$clientId queda esperando su turno.")
+
                 return@withLock null
             }
 
+            // Si no hay piloto activo, concedemos el control.
             createSession(clientId)
         }
     }
 
+    /**
+     * Crea una nueva sesión de vuelo.
+     */
     private fun createSession(clientId: String): String {
+
         val token = UUID.randomUUID().toString()
 
         activePilot = clientId
@@ -64,73 +87,114 @@ class FlightControlManager(
         println("Control concedido a $clientId.")
         println("La sesión finalizará en 60 segundos.")
 
+        // Programamos la expiración automática.
         timeoutJob = scope.launch {
-            delay(60_000)
+
+            delay(SESSION_TIMEOUT_MILLIS)
+
             expireSession(token)
         }
 
         return token
     }
 
+    /**
+     * Comprueba si el token pertenece a la sesión activa.
+     */
     suspend fun isAuthorized(token: String): Boolean {
+
         return mutex.withLock {
-            activeToken == token
+
+            !stopped && activeToken == token
         }
     }
 
+    /**
+     * Libera el control y concede el turno al siguiente cliente.
+     */
     suspend fun releaseControl(token: String): Boolean {
+
         var nextPilot: Pair<String, String>? = null
 
         val released = mutex.withLock {
-            if (activeToken != token) {
+
+            if (stopped || activeToken != token) {
+
                 return@withLock false
             }
 
+            // Cancelamos el temporizador de la sesión anterior.
             timeoutJob?.cancel()
             timeoutJob = null
 
             println("Control de vuelo liberado.")
 
+            // Invalidamos la sesión anterior.
             activePilot = null
             activeToken = null
 
-            // Conceder el control al siguiente antes de liberar el Mutex.
+            // Buscamos al siguiente piloto.
             nextPilot = grantNextPilotLocked()
 
             true
         }
 
+        // Notificamos al siguiente cliente fuera del Mutex.
         nextPilot?.let {
-            onPilotGranted(it.first, it.second)
+
+            notifyPilotGranted(it.first, it.second)
         }
 
         return released
     }
 
+    /**
+     * Finaliza automáticamente una sesión cuando pasan 60 segundos.
+     */
     private suspend fun expireSession(token: String) {
+
         var nextPilot: Pair<String, String>? = null
 
-        mutex.withLock {
-            if (activeToken != token) {
-                return
+        val expired = mutex.withLock {
+
+            // Comprobamos que siga siendo la sesión correspondiente.
+            if (stopped || activeToken != token) {
+
+                return@withLock false
             }
 
             println("Tiempo agotado. Sesión de vuelo finalizada.")
 
+            // Invalidamos el token anterior.
             activePilot = null
             activeToken = null
             timeoutJob = null
 
+            // Concedemos el control al siguiente cliente.
             nextPilot = grantNextPilotLocked()
+
+            true
         }
 
-        nextPilot?.let {
-            onPilotGranted(it.first, it.second)
+        if (expired) {
+
+            nextPilot?.let {
+
+                notifyPilotGranted(it.first, it.second)
+            }
         }
     }
 
-    // Debe llamarse siempre con el Mutex adquirido.
+    /**
+     * Concede el control al siguiente cliente de la cola.
+     * Debe ejecutarse siempre con el Mutex adquirido.
+     */
     private suspend fun grantNextPilotLocked(): Pair<String, String>? {
+
+        if (stopped) {
+            return null
+        }
+
         val clientId = flightQueueManager.tryNextPilot()
             ?: return null
 
@@ -139,15 +203,64 @@ class FlightControlManager(
         return clientId to token
     }
 
+    /**
+     * Envía la notificación de concesión del control.
+     */
+    private suspend fun notifyPilotGranted(
+        clientId: String,
+        token: String
+    ) {
+
+        try {
+
+            onPilotGranted(clientId, token)
+
+            println("Notificación de control enviada a $clientId.")
+
+        } catch (e: CancellationException) {
+
+            throw e
+
+        } catch (e: Exception) {
+
+            println(
+                "Error notificando el control a $clientId: ${e.message}"
+            )
+        }
+    }
+
+    /**
+     * Devuelve el identificador del piloto activo.
+     */
     suspend fun getActivePilot(): String? {
+
         return mutex.withLock {
+
             activePilot
         }
     }
 
+    /**
+     * Detiene el gestor de control de vuelo.
+     */
     fun stop() {
+
+        if (stopped) {
+            return
+        }
+
+        stopped = true
+
         timeoutJob?.cancel()
+        timeoutJob = null
+
         scope.cancel()
+
         println("Gestor de control de vuelo detenido.")
+    }
+
+    private companion object {
+
+        const val SESSION_TIMEOUT_MILLIS = 60_000L
     }
 }

@@ -10,23 +10,42 @@ class HistoryEndpoint(
 ) : HttpHandler {
 
     override fun handle(exchange: HttpExchange) {
+
+        // Solo permitimos solicitudes GET.
         if (exchange.requestMethod != "GET") {
+
+            exchange.responseHeaders.set("Allow", "GET")
+
             ApiResponse.sendJson(
                 exchange,
                 405,
                 """{"error":"Method not allowed"}"""
             )
+
             return
         }
 
         try {
+
+            // Recuperamos el historial de comandos.
             val history = historyManager.getHistory()
 
+            // Convertimos el historial a JSON.
             val response = JsonConfig.json.encodeToString(history)
 
-            ApiResponse.sendJson(exchange, 200, response)
+            // Enviamos la respuesta.
+            ApiResponse.sendJson(
+                exchange,
+                200,
+                response
+            )
 
         } catch (e: Exception) {
+
+            println(
+                "Error en HistoryEndpoint: ${e.message}"
+            )
+
             ApiResponse.sendJson(
                 exchange,
                 500,

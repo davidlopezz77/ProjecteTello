@@ -12,21 +12,56 @@ class FlightQueueManager {
 
     private val waitingClients = mutableListOf<String>()
 
-    // Añadir un cliente a la cola
+    @Volatile
+    private var closed = false
+
+    /**
+     * Añade un cliente a la cola de espera.
+     */
     suspend fun enqueue(clientId: String) {
+
+        if (clientId.isBlank()) {
+            return
+        }
+
         mutex.withLock {
-            if (clientId.isBlank()) return
-            if (waitingClients.contains(clientId)) return
 
-            waitingClients.add(clientId)
-            queue.send(clientId)
+            if (closed) {
+                println("No se puede añadir el cliente: la cola está cerrada.")
+                return@withLock
+            }
 
-            println("Cliente $clientId añadido a la cola.")
+            // Evitamos clientes duplicados.
+            if (waitingClients.contains(clientId)) {
+                println("$clientId ya está en la cola.")
+                return@withLock
+            }
+
+            // Intentamos introducirlo primero en el canal.
+            val result = queue.trySend(clientId)
+
+            if (result.isSuccess) {
+
+                // Solo lo registramos si el envío ha funcionado.
+                waitingClients.add(clientId)
+
+                println("Cliente $clientId añadido a la cola.")
+
+            } else {
+
+                println(
+                    "No se pudo añadir a $clientId: ${result.exceptionOrNull()?.message}"
+                )
+            }
         }
     }
 
-    // Obtener el siguiente cliente esperando
+    /**
+     * Obtiene el siguiente cliente esperando.
+     * Esta operación puede suspenderse mientras la cola esté vacía.
+     */
     suspend fun nextPilot(): String {
+
         val clientId = queue.receive()
 
         mutex.withLock {
@@ -34,36 +69,60 @@ class FlightQueueManager {
         }
 
         println("Siguiente piloto: $clientId")
+
         return clientId
     }
 
-    // Intentar obtener el siguiente cliente sin bloquear
+    /**
+     * Intenta obtener el siguiente cliente sin bloquear.
+     */
     suspend fun tryNextPilot(): String? {
+
         return mutex.withLock {
+
             val result = queue.tryReceive()
 
             if (result.isSuccess) {
+
                 val clientId = result.getOrThrow()
+
                 waitingClients.remove(clientId)
 
                 println("Siguiente piloto: $clientId")
+
                 clientId
+
             } else {
+
                 null
             }
         }
     }
 
-    // Consultar los clientes en espera
+    /**
+     * Devuelve una copia de los clientes que están esperando.
+     */
     suspend fun getWaitingClients(): List<String> {
+
         return mutex.withLock {
+
             waitingClients.toList()
         }
     }
 
-    // Cerrar la cola
+    /**
+     * Cierra la cola e impide nuevas solicitudes.
+     */
     fun close() {
+
+        if (closed) {
+            return
+        }
+
+        closed = true
+
         queue.close()
+
         println("Cola de vuelos cerrada.")
     }
 }

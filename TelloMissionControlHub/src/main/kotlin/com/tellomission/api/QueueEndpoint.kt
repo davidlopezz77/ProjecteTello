@@ -16,35 +16,60 @@ class QueueEndpoint(
 ) : HttpHandler {
 
     override fun handle(exchange: HttpExchange) {
+
+        // Solo permitimos solicitudes GET.
         if (exchange.requestMethod != "GET") {
+
+            exchange.responseHeaders.set("Allow", "GET")
+
             ApiResponse.sendJson(
                 exchange,
                 405,
                 """{"error":"Method not allowed"}"""
             )
+
             return
         }
 
         try {
+
+            // Consultamos el estado de la cola y del piloto activo.
             val response = runBlocking {
+
                 val activePilot = controlManager.getActivePilot()
+
                 val waitingClients = queueManager.getWaitingClients()
 
                 JsonObject(
                     mapOf(
                         "activePilot" to (
-                                activePilot?.let { JsonPrimitive(it) } ?: JsonNull
+                                activePilot?.let {
+                                    JsonPrimitive(it)
+                                } ?: JsonNull
                                 ),
+
                         "waitingClients" to JsonArray(
-                            waitingClients.map { JsonPrimitive(it) }
+                            waitingClients.map {
+                                JsonPrimitive(it)
+                            }
                         )
                     )
                 )
             }
 
-            ApiResponse.sendJson(exchange, 200, response.toString())
+            // Enviamos la respuesta JSON.
+            ApiResponse.sendJson(
+                exchange,
+                200,
+                response.toString()
+            )
 
         } catch (e: Exception) {
+
+            println(
+                "Error en QueueEndpoint: ${e.message}"
+            )
+
             ApiResponse.sendJson(
                 exchange,
                 500,
