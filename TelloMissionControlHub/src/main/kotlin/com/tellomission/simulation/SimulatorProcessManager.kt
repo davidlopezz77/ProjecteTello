@@ -1,6 +1,7 @@
 
 package com.tellomission.simulation
 
+import com.tellomission.config.TelloConfig
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -69,7 +70,10 @@ class SimulatorProcessManager {
                     }
             }
 
-            val ready = startupSignal.await(5, TimeUnit.SECONDS)
+            val ready = startupSignal.await(
+                TelloConfig.SIMULATOR_START_TIMEOUT_SECONDS,
+                TimeUnit.SECONDS
+            )
 
             if (ready && simulatorProcess.isAlive) {
 
@@ -121,7 +125,12 @@ class SimulatorProcessManager {
 
             currentProcess.destroy()
 
-            if (!currentProcess.waitFor(3, TimeUnit.SECONDS)) {
+            if (
+                !currentProcess.waitFor(
+                    TelloConfig.SIMULATOR_STOP_TIMEOUT_SECONDS,
+                    TimeUnit.SECONDS
+                )
+            ) {
 
                 println("El simulador no responde. Forzando cierre...")
 

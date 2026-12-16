@@ -1,6 +1,8 @@
+
 package com.tellomission
 
 import com.tellomission.api.ApiServer
+import com.tellomission.config.TelloConfig
 import com.tellomission.drone.DroneManager
 import com.tellomission.drone.FlightCommandManager
 import com.tellomission.drone.TelemetryReceiver
@@ -31,7 +33,23 @@ fun main() {
     println("       TELLO MISSION CONTROL HUB")
     println("======================================")
 
-    // Gestores principales
+    // Comprobar la configuración de seguridad antes de iniciar el dron.
+    val password = System.getenv("TELLO_KEYSTORE_PASSWORD")
+        ?: error("No se ha configurado TELLO_KEYSTORE_PASSWORD")
+
+    // Cargar certificado TLS del servidor.
+    val keystoreFile = File(TelloConfig.KEYSTORE_PATH)
+
+    check(keystoreFile.isFile) {
+        "No se encuentra el certificado del servidor: ${keystoreFile.absolutePath}"
+    }
+
+    val sslContext = SslContextProvider(
+        keystoreFile,
+        password.toCharArray()
+    ).createContext()
+
+    // Gestores principales.
     val droneManager = DroneManager()
     val queueManager = FlightQueueManager()
     val clientRegistry = TcpClientRegistry()
@@ -49,22 +67,22 @@ fun main() {
     val historyManager = CommandHistoryManager()
     val telemetryManager = TelemetryManager()
 
-    // Inicialización del dron
+    // Inicialización del dron.
     val mode = droneManager.initialize()
 
-    // Comunicación UDP con el dron
+    // Comunicación UDP con el dron.
     val udpClient = TelloUdpClient(droneManager.droneIp)
     udpClient.open()
 
-    // Activar SDK y comprobar respuesta
+    // El SDK ya se ha activado durante la detección del dron.
+// Comprobamos la comunicación enviando un comando de consulta.
     try {
-        val sdkResponse =
-            udpClient.sendCommandAndReceiveResponse("command")
+        val response = udpClient.sendCommandAndReceiveResponse("battery?")
 
-        println("Respuesta SDK: $sdkResponse")
+        println("Nivel de batería del Tello: $response")
 
-        check(sdkResponse.equals("ok", ignoreCase = true)) {
-            "El dron no ha confirmado la activación del SDK."
+        check(response.toIntOrNull() != null) {
+            "El Tello no ha devuelto un nivel de batería válido."
         }
 
     } catch (e: Exception) {
@@ -77,30 +95,15 @@ fun main() {
         )
     }
 
-    // Gestión de comandos de vuelo
+    // Gestión de comandos de vuelo.
     val flightCommandManager = FlightCommandManager(
         udpClient,
         controlManager,
         historyManager
     )
 
-    // Autenticación y servidor TCP
+    // Autenticación y servidor TCP.
     val authenticationManager = AuthenticationManager()
-
-    val password = System.getenv("TELLO_KEYSTORE_PASSWORD")
-        ?: error("No se ha configurado TELLO_KEYSTORE_PASSWORD")
-
-    // Cargar certificado TLS del servidor
-    val keystoreFile = File("certificates/tello-server-new.p12")
-
-    check(keystoreFile.isFile) {
-        "No se encuentra el certificado del servidor: ${keystoreFile.absolutePath}"
-    }
-
-    val sslContext = SslContextProvider(
-        keystoreFile,
-        password.toCharArray()
-    ).createContext()
 
     val tcpServer = TcpServer(sslContext)
 
@@ -111,7 +114,7 @@ fun main() {
         flightCommandManager
     )
 
-    // API REST
+    // API REST.
     val apiServer = ApiServer(
         queueManager,
         controlManager,
@@ -119,7 +122,7 @@ fun main() {
         telemetryManager
     )
 
-    // Recepción de telemetría
+    // Recepción de telemetría.
     val coroutineScope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO
     )
@@ -135,13 +138,16 @@ fun main() {
 
     telemetryReceiver.start(coroutineScope)
 
-    // Watchdog de seguridad
+    // Watchdog de seguridad.
     watchdogManager.start {
+
         try {
             println("Ejecutando aterrizaje de emergencia...")
 
             val response =
-                udpClient.sendCommandAndReceiveResponse("land")
+                udpClient.sendCommandAndReceiveResponse(
+                    TelloConfig.LAND_COMMAND
+                )
 
             if (response.equals("ok", ignoreCase = true)) {
                 println("Aterrizaje de emergencia confirmado por el dron.")
@@ -156,7 +162,7 @@ fun main() {
         }
     }
 
-    // Cierre ordenado del servidor
+    // Cierre ordenado del servidor.
     val shutdownLatch = CountDownLatch(1)
 
     Runtime.getRuntime().addShutdownHook(Thread {
@@ -180,7 +186,7 @@ fun main() {
         shutdownLatch.countDown()
     })
 
-    // Inicio de los servidores
+    // Inicio de los servidores.
     apiServer.start()
 
     thread(name = "TCP-Server", isDaemon = true) {
@@ -192,9 +198,13 @@ fun main() {
     println("--------------------------------------")
     println("Modo de funcionamiento: $mode")
     println("IP del dron: ${droneManager.droneIp}")
+    println(
+        "API disponible en http://${TelloConfig.HTTP_HOST}:${TelloConfig.HTTP_SERVER_PORT}"
+    )
+    println(
+        "TCP seguro disponible en puerto ${TelloConfig.TCP_SERVER_PORT}"
+    )
     println("Servidor en funcionamiento.")
-    println("API disponible en http://localhost:8080")
-    println("TCP seguro disponible en puerto 9090")
     println("--------------------------------------")
 
     shutdownLatch.await()

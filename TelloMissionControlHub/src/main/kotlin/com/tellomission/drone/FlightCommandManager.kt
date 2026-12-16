@@ -1,3 +1,4 @@
+
 package com.tellomission.drone
 
 import com.tellomission.model.CommandHistoryEntry
@@ -16,91 +17,76 @@ class FlightCommandManager(
         token: String
     ): Boolean {
 
-        // Comprobamos que el token sea válido.
-        if (!controlManager.isAuthorized(token)) {
+        return controlManager.executeIfAuthorized(token) { clientId ->
 
-            println("Orden rechazada: token no válido.")
+            // Comprobamos que el comando esté permitido.
+            if (command !in ALLOWED_COMMANDS) {
 
-            return false
-        }
+                println("Orden rechazada: comando no permitido.")
 
-        // Obtenemos el piloto que tiene el control.
-        val clientId = controlManager.getActivePilot()
-            ?: run {
-                println("Orden rechazada: no hay ningún piloto activo.")
-                return false
+                registerHistory(clientId, command, false)
+
+                return@executeIfAuthorized false
             }
 
-        // Comprobamos que el comando esté permitido.
-        if (command !in ALLOWED_COMMANDS) {
+            try {
 
-            println("Orden rechazada: comando no permitido.")
+                println("Enviando comando al dron: $command")
 
-            historyManager.addEntry(
-                CommandHistoryEntry(
-                    clientId = clientId,
-                    command = command,
-                    successful = false
+                // Enviamos el comando y esperamos su respuesta.
+                val response = udpClient.sendCommandAndReceiveResponse(command)
+
+                val successful = response.equals(
+                    "ok",
+                    ignoreCase = true
                 )
-            )
 
-            return false
-        }
+                // Registramos el resultado.
+                registerHistory(clientId, command, successful)
 
-        return try {
+                if (successful) {
 
-            println("Enviando comando al dron: $command")
+                    println("El dron ha confirmado el comando: $command")
 
-            // Enviamos el comando y esperamos su respuesta.
-            val response = udpClient.sendCommandAndReceiveResponse(command)
+                } else {
 
-            val successful = response.equals(
-                "ok",
-                ignoreCase = true
-            )
+                    println("El dron ha rechazado el comando: $response")
+                }
 
-            // Registramos el resultado.
-            historyManager.addEntry(
-                CommandHistoryEntry(
-                    clientId = clientId,
-                    command = command,
-                    successful = successful
+                successful
+
+            } catch (e: CancellationException) {
+
+                // Nunca debemos ocultar la cancelación de una corrutina.
+                throw e
+
+            } catch (e: Exception) {
+
+                // Registramos el fallo de comunicación.
+                registerHistory(clientId, command, false)
+
+                println(
+                    "Error ejecutando el comando $command: ${e.message}"
                 )
-            )
 
-            if (successful) {
-
-                println("El dron ha confirmado el comando: $command")
-
-            } else {
-
-                println("El dron ha rechazado el comando: $response")
+                false
             }
-
-            successful
-
-        } catch (e: CancellationException) {
-
-            // Nunca debemos ocultar la cancelación de una corrutina.
-            throw e
-
-        } catch (e: Exception) {
-
-            // Registramos el fallo de comunicación.
-            historyManager.addEntry(
-                CommandHistoryEntry(
-                    clientId = clientId,
-                    command = command,
-                    successful = false
-                )
-            )
-
-            println(
-                "Error ejecutando el comando $command: ${e.message}"
-            )
-
-            false
         }
+    }
+
+    private fun registerHistory(
+        clientId: String,
+        command: String,
+        successful: Boolean
+    ) {
+
+        historyManager.addEntry(
+            CommandHistoryEntry(
+                clientId = clientId,
+                command = command,
+                successful = successful
+            )
+        )
     }
 
     private companion object {

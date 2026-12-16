@@ -1,25 +1,35 @@
 
 package com.tellomission.server
 
+import com.tellomission.config.TelloConfig
 import java.net.SocketException
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
+import java.util.concurrent.atomic.AtomicBoolean
 
 class TcpServer(
     private val sslContext: SSLContext,
-    private val port: Int = 9090
+    private val port: Int = TelloConfig.TCP_SERVER_PORT
 ) {
+
+    private val running = AtomicBoolean(false)
 
     @Volatile
     private var serverSocket: SSLServerSocket? = null
 
-    @Volatile
-    private var running = false
+    init {
+        require(port in 1..65535) {
+            "El puerto debe estar entre 1 y 65535."
+        }
+    }
 
+    /**
+     * Inicia el servidor TCP seguro.
+     */
     fun start(onClientConnected: (SSLSocket) -> Unit) {
 
-        if (running) {
+        if (!running.compareAndSet(false, true)) {
             println("El servidor TCP ya está iniciado.")
             return
         }
@@ -27,38 +37,57 @@ class TcpServer(
         var listeningSocket: SSLServerSocket? = null
 
         try {
+
             val newServerSocket = sslContext.serverSocketFactory
                 .createServerSocket(port) as SSLServerSocket
 
             listeningSocket = newServerSocket
             serverSocket = newServerSocket
-            running = true
 
             println("Servidor TCP seguro iniciado en el puerto $port.")
 
-            while (running) {
+            while (running.get()) {
+
                 try {
-                    val clientSocket = newServerSocket.accept() as SSLSocket
+
+                    val clientSocket =
+                        newServerSocket.accept() as SSLSocket
 
                     println(
                         "Nuevo cliente conectado: ${clientSocket.inetAddress.hostAddress}"
                     )
 
+                    // Cada cliente se gestiona en su propio hilo.
                     val clientThread = Thread({
 
                         try {
-                            clientSocket.use { socket ->
-                                // Establecer la conexión TLS.
-                                socket.startHandshake()
 
-                                // Entregar el socket al gestor del cliente.
-                                onClientConnected(socket)
-                            }
+                            // Establecemos la conexión TLS.
+                            clientSocket.startHandshake()
+
+                            println(
+                                "Conexión TLS establecida con ${clientSocket.inetAddress.hostAddress}."
+                            )
+
+                            // Entregamos el socket al gestor del cliente.
+                            // TcpClientHandler se encarga de cerrarlo.
+                            onClientConnected(clientSocket)
 
                         } catch (e: Exception) {
+
                             println(
                                 "Error en la conexión del cliente: ${e.message}"
                             )
+
+                        } finally {
+
+                            try {
+                                clientSocket.close()
+                            } catch (e: Exception) {
+                                println(
+                                    "Error cerrando el socket del cliente: ${e.message}"
+                                )
+                            }
                         }
 
                     }, "Tello-TCP-Client-${clientSocket.inetAddress.hostAddress}")
@@ -68,8 +97,10 @@ class TcpServer(
 
                 } catch (e: SocketException) {
 
-                    if (running) {
-                        println("Error en el socket TCP: ${e.message}")
+                    if (running.get()) {
+                        println(
+                            "Error en el socket TCP: ${e.message}"
+                        )
                     }
 
                     break
@@ -77,29 +108,56 @@ class TcpServer(
             }
 
         } catch (e: Exception) {
-            println("Error al iniciar el servidor TCP: ${e.message}")
+
+            if (running.get()) {
+                println(
+                    "Error al iniciar el servidor TCP: ${e.message}"
+                )
+            }
 
         } finally {
-            running = false
+
+            running.set(false)
 
             try {
                 listeningSocket?.close()
             } catch (e: Exception) {
-                println("Error cerrando el socket del servidor: ${e.message}")
+                println(
+                    "Error cerrando el socket del servidor: ${e.message}"
+                )
             }
 
-            serverSocket = null
+            if (serverSocket === listeningSocket) {
+                serverSocket = null
+            }
+
+            println("Bucle del servidor TCP finalizado.")
         }
     }
 
+    /**
+     * Detiene el servidor TCP.
+     */
     fun stop() {
-        running = false
+
+        if (!running.getAndSet(false)) {
+            println("El servidor TCP ya estaba detenido.")
+            return
+        }
 
         try {
+
+            // Cerrar el socket desbloquea accept().
             serverSocket?.close()
+
         } catch (e: Exception) {
-            println("Error deteniendo el servidor TCP: ${e.message}")
+
+            println(
+                "Error deteniendo el servidor TCP: ${e.message}"
+            )
+
         } finally {
+
             serverSocket = null
         }
 

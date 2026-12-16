@@ -1,5 +1,7 @@
+
 package com.tellomission.server
 
+import com.tellomission.config.TelloConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,7 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 class WatchdogManager(
-    private val timeoutMillis: Long = 5000
+    private val timeoutMillis: Long = TelloConfig.WATCHDOG_TIMEOUT_MILLIS
 ) {
 
     init {
@@ -36,10 +38,17 @@ class WatchdogManager(
     @Volatile
     private var watchdogJob: Job? = null
 
+    @Volatile
+    private var stopped = false
+
     /**
      * Registra la recepción de una telemetría válida.
      */
     fun recordTelemetry() {
+
+        if (stopped) {
+            return
+        }
 
         lastTelemetryTime.set(System.nanoTime())
 
@@ -51,9 +60,16 @@ class WatchdogManager(
     /**
      * Inicia la supervisión de la comunicación.
      */
+    @Synchronized
     fun start(onCommunicationLost: suspend () -> Unit) {
 
+        if (stopped) {
+            println("No se puede iniciar un watchdog detenido.")
+            return
+        }
+
         if (watchdogJob?.isActive == true) {
+            println("El watchdog ya está en ejecución.")
             return
         }
 
@@ -61,7 +77,11 @@ class WatchdogManager(
 
             while (true) {
 
-                delay(1000)
+                delay(TelloConfig.WATCHDOG_CHECK_INTERVAL_MILLIS)
+
+                if (stopped) {
+                    break
+                }
 
                 val lastTime = lastTelemetryTime.get()
 
@@ -118,9 +138,18 @@ class WatchdogManager(
     /**
      * Detiene el watchdog.
      */
+    @Synchronized
     fun stop() {
 
+        if (stopped) {
+            return
+        }
+
+        stopped = true
+
         watchdogJob?.cancel()
+        watchdogJob = null
+
         scope.cancel()
 
         println("Watchdog detenido.")

@@ -1,5 +1,7 @@
+
 package com.tellomission.api
 
+import com.tellomission.config.TelloConfig
 import com.tellomission.queue.FlightControlManager
 import com.tellomission.queue.FlightQueueManager
 import com.tellomission.server.CommandHistoryManager
@@ -14,7 +16,7 @@ class ApiServer(
     private val controlManager: FlightControlManager,
     private val historyManager: CommandHistoryManager,
     private val telemetryManager: TelemetryManager,
-    private val port: Int = 8080
+    private val port: Int = TelloConfig.HTTP_SERVER_PORT
 ) {
 
     private var server: HttpServer? = null
@@ -48,17 +50,17 @@ class ApiServer(
 
             // Registramos los endpoints de la API.
             newServer.createContext(
-                "/api/v1/queue",
+                TelloConfig.QUEUE_ENDPOINT,
                 QueueEndpoint(queueManager, controlManager)
             )
 
             newServer.createContext(
-                "/api/v1/history",
+                TelloConfig.HISTORY_ENDPOINT,
                 HistoryEndpoint(historyManager)
             )
 
             newServer.createContext(
-                "/api/v1/telemetry",
+                TelloConfig.TELEMETRY_ENDPOINT,
                 TelemetryEndpoint(telemetryManager)
             )
 
@@ -71,14 +73,13 @@ class ApiServer(
             server = newServer
             executor = newExecutor
 
-            println(
-                "Servidor API iniciado en http://localhost:$port"
-            )
+            val baseUrl = "http://${TelloConfig.HTTP_HOST}:$port"
 
+            println("Servidor API iniciado en $baseUrl")
             println("Endpoints disponibles:")
-            println("GET http://localhost:$port/api/v1/queue")
-            println("GET http://localhost:$port/api/v1/history")
-            println("GET http://localhost:$port/api/v1/telemetry")
+            println("GET $baseUrl${TelloConfig.QUEUE_ENDPOINT}")
+            println("GET $baseUrl${TelloConfig.HISTORY_ENDPOINT}")
+            println("GET $baseUrl${TelloConfig.TELEMETRY_ENDPOINT}")
 
         } catch (e: Exception) {
 

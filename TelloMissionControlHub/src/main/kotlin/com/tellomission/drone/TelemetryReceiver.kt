@@ -1,3 +1,4 @@
+
 package com.tellomission.drone
 
 import com.tellomission.server.TelemetryManager
@@ -22,9 +23,11 @@ class TelemetryReceiver(
     /**
      * Inicia la recepción continua de telemetría.
      */
+    @Synchronized
     fun start(scope: CoroutineScope) {
 
         if (receiverJob?.isActive == true) {
+            println("El receptor de telemetría ya está activo.")
             return
         }
 
@@ -73,10 +76,13 @@ class TelemetryReceiver(
     /**
      * Detiene la recepción de telemetría.
      */
+    @Synchronized
     fun stop() {
 
         receiverJob?.cancel()
         receiverJob = null
+
+        udpClient.close()
 
         println("Receptor de telemetría detenido.")
     }

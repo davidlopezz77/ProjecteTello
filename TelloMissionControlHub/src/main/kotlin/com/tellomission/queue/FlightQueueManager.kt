@@ -1,3 +1,4 @@
+
 package com.tellomission.queue
 
 import kotlinx.coroutines.channels.Channel
@@ -9,7 +10,6 @@ class FlightQueueManager {
     private val queue = Channel<String>(Channel.UNLIMITED)
 
     private val mutex = Mutex()
-
     private val waitingClients = mutableListOf<String>()
 
     @Volatile
@@ -37,12 +37,10 @@ class FlightQueueManager {
                 return@withLock
             }
 
-            // Intentamos introducirlo primero en el canal.
             val result = queue.trySend(clientId)
 
             if (result.isSuccess) {
 
-                // Solo lo registramos si el envío ha funcionado.
                 waitingClients.add(clientId)
 
                 println("Cliente $clientId añadido a la cola.")
@@ -59,18 +57,31 @@ class FlightQueueManager {
     /**
      * Obtiene el siguiente cliente esperando.
      * Esta operación puede suspenderse mientras la cola esté vacía.
+     * Devuelve null si el canal está cerrado.
      */
-    suspend fun nextPilot(): String {
+    suspend fun nextPilot(): String? {
 
-        val clientId = queue.receive()
+        while (true) {
 
-        mutex.withLock {
-            waitingClients.remove(clientId)
+            val result = queue.receiveCatching()
+
+            val clientId = result.getOrNull()
+                ?: return null
+
+            val isValid = mutex.withLock {
+
+                waitingClients.remove(clientId)
+            }
+
+            // Si el cliente fue eliminado mientras esperaba,
+            // descartamos su entrada y buscamos el siguiente.
+            if (isValid) {
+
+                println("Siguiente piloto: $clientId")
+
+                return clientId
+            }
         }
-
-        println("Siguiente piloto: $clientId")
-
-        return clientId
     }
 
     /**
@@ -100,12 +111,65 @@ class FlightQueueManager {
     }
 
     /**
+     * Elimina un cliente de la cola de espera.
+     */
+    suspend fun removeClient(clientId: String): Boolean {
+
+        return mutex.withLock {
+
+            // Si no estaba esperando, no hay nada que eliminar.
+            if (!waitingClients.remove(clientId)) {
+                return@withLock false
+            }
+
+            // Vaciamos temporalmente el canal para retirar
+            // al cliente desconectado sin alterar el orden FIFO.
+            val remainingClients = mutableListOf<String>()
+
+            while (true) {
+
+                val result = queue.tryReceive()
+
+                if (result.isSuccess) {
+
+                    val queuedClient = result.getOrThrow()
+
+                    if (
+                        queuedClient != clientId &&
+                        waitingClients.contains(queuedClient)
+                    ) {
+                        remainingClients.add(queuedClient)
+                    }
+
+                } else {
+
+                    break
+                }
+            }
+
+            // Reintroducimos los clientes restantes en el mismo orden.
+            for (queuedClient in remainingClients) {
+
+                val result = queue.trySend(queuedClient)
+
+                if (result.isFailure) {
+                    println("Error restaurando la cola FIFO.")
+                    return@withLock false
+                }
+            }
+
+            println("Cliente $clientId eliminado de la cola.")
+
+            true
+        }
+    }
+
+    /**
      * Devuelve una copia de los clientes que están esperando.
      */
     suspend fun getWaitingClients(): List<String> {
 
         return mutex.withLock {
-
             waitingClients.toList()
         }
     }

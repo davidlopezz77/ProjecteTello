@@ -1,4 +1,3 @@
-
 package com.tellomission.server
 
 import com.tellomission.api.JsonConfig
@@ -12,29 +11,72 @@ class TcpClientRegistry {
     private val clients =
         ConcurrentHashMap<String, BufferedWriter>()
 
-    // Registrar la conexión de un cliente.
-    fun register(clientId: String, writer: BufferedWriter) {
-        clients[clientId] = writer
-        println("Conexión registrada para $clientId.")
+    /**
+     * Registra la conexión de un cliente.
+     */
+    fun register(
+        clientId: String,
+        writer: BufferedWriter
+    ) {
+
+        require(clientId.isNotBlank()) {
+            "El identificador del cliente no puede estar vacío."
+        }
+
+        val previousWriter = clients.put(clientId, writer)
+
+        if (previousWriter == null) {
+
+            println("Conexión registrada para $clientId.")
+
+        } else {
+
+            println("Conexión actualizada para $clientId.")
+        }
     }
 
-    // Eliminar solamente la conexión indicada.
-    fun unregister(clientId: String, writer: BufferedWriter) {
-        clients.remove(clientId, writer)
-        println("Conexión eliminada para $clientId.")
+    /**
+     * Elimina solamente la conexión indicada.
+     */
+    fun unregister(
+        clientId: String,
+        writer: BufferedWriter
+    ): Boolean {
+
+        val removed = clients.remove(clientId, writer)
+
+        if (removed) {
+
+            println("Conexión eliminada para $clientId.")
+
+        } else {
+
+            println(
+                "No se ha eliminado la conexión de $clientId: ya no era la conexión registrada."
+            )
+        }
+
+        return removed
     }
 
-    // Enviar un mensaje a un cliente concreto.
+    /**
+     * Envía un mensaje a un cliente concreto.
+     */
     fun sendMessage(
         clientId: String,
         message: TcpMessage
     ): Boolean {
 
-        val writer = clients[clientId] ?: return false
+        val writer = clients[clientId]
+            ?: return false
 
         return try {
+
+            val json = JsonConfig.json.encodeToString(message)
+
             synchronized(writer) {
-                writer.write(JsonConfig.json.encodeToString(message))
+
+                writer.write(json)
                 writer.newLine()
                 writer.flush()
             }
@@ -42,14 +84,23 @@ class TcpClientRegistry {
             true
 
         } catch (e: Exception) {
-            println("Error enviando mensaje a $clientId: ${e.message}")
+
+            println(
+                "Error enviando mensaje a $clientId: ${e.message}"
+            )
+
+            // Eliminamos únicamente la conexión que ha fallado.
             unregister(clientId, writer)
+
             false
         }
     }
 
-    // Comprobar si un cliente está conectado.
+    /**
+     * Comprueba si un cliente está conectado.
+     */
     fun isConnected(clientId: String): Boolean {
+
         return clients.containsKey(clientId)
     }
 }

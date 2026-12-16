@@ -1,19 +1,21 @@
+
 package com.tellomission.drone
 
+import com.tellomission.config.TelloConfig
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 
 class TelloUdpClient(
-    private val droneIp: String = "192.168.10.1",
-    private val responseTimeoutMillis: Int = 10_000
+    private val droneIp: String = TelloConfig.REAL_DRONE_IP,
+    private val responseTimeoutMillis: Int = TelloConfig.COMMAND_TIMEOUT_MILLIS
 ) {
 
     private val droneAddress = InetAddress.getByName(droneIp)
 
-    private val commandPort = 8889
-    private val telemetryPort = 8890
+    private val commandPort = TelloConfig.COMMAND_PORT
+    private val telemetryPort = TelloConfig.TELEMETRY_PORT
 
     @Volatile
     private var commandSocket: DatagramSocket? = null
@@ -21,21 +23,38 @@ class TelloUdpClient(
     @Volatile
     private var telemetrySocket: DatagramSocket? = null
 
-    // Evita que varios hilos interfieran en las respuestas UDP.
     private val commandLock = Any()
 
-    fun open() {
+    init {
+        require(responseTimeoutMillis > 0) {
+            "El timeout de respuesta debe ser positivo."
+        }
+    }
 
+    fun open() {
         synchronized(commandLock) {
 
             if (commandSocket != null && telemetrySocket != null) {
                 return
             }
 
-            val newCommandSocket = DatagramSocket()
+            var newCommandSocket: DatagramSocket? = null
+            var newTelemetrySocket: DatagramSocket? = null
 
             try {
-                val newTelemetrySocket = DatagramSocket(telemetryPort)
+
+                // Puerto local según el modo de funcionamiento.
+                newCommandSocket = if (droneIp == TelloConfig.REAL_DRONE_IP) {
+                    DatagramSocket(
+                        commandPort,
+                        InetAddress.getByName("192.168.10.2")
+                    )
+                } else {
+                    DatagramSocket()
+                }
+
+                // Socket independiente para recibir telemetría.
+                newTelemetrySocket = DatagramSocket(telemetryPort)
 
                 newCommandSocket.soTimeout = responseTimeoutMillis
 
@@ -45,9 +64,17 @@ class TelloUdpClient(
                 println("Conexión UDP preparada con $droneIp.")
                 println("Puerto de comandos: $commandPort")
                 println("Puerto de telemetría: $telemetryPort")
+                println("Puerto local utilizado: ${newCommandSocket.localPort}")
+                println("IP local utilizada: ${newCommandSocket.localAddress.hostAddress}")
 
             } catch (e: Exception) {
-                newCommandSocket.close()
+
+                newCommandSocket?.close()
+                newTelemetrySocket?.close()
+
+                commandSocket = null
+                telemetrySocket = null
+
                 throw e
             }
         }
@@ -55,15 +82,13 @@ class TelloUdpClient(
 
     // Enviar un comando sin esperar su respuesta.
     fun sendCommand(command: String) {
-
         synchronized(commandLock) {
             sendCommandInternal(command)
         }
     }
 
-    // Enviar un comando y esperar su respuesta de forma coordinada.
+    // Enviar un comando y esperar su respuesta.
     fun sendCommandAndReceiveResponse(command: String): String {
-
         synchronized(commandLock) {
 
             sendCommandInternal(command)
@@ -74,7 +99,6 @@ class TelloUdpClient(
 
     // Recibir una respuesta pendiente.
     fun receiveResponse(): String {
-
         synchronized(commandLock) {
             return receiveResponseInternal()
         }
@@ -101,6 +125,8 @@ class TelloUdpClient(
         socket.send(packet)
 
         println("Comando enviado: $command a $droneIp:$commandPort")
+        println("Puerto local utilizado: ${socket.localPort}")
+        println("IP local utilizada: ${socket.localAddress.hostAddress}")
     }
 
     private fun receiveResponseInternal(): String {
@@ -139,9 +165,15 @@ class TelloUdpClient(
             )
 
             try {
+
                 socket.receive(packet)
 
+                println("PAQUETE UDP RECIBIDO:")
+                println("IP origen: ${packet.address.hostAddress}")
+                println("Puerto origen: ${packet.port}")
+
             } catch (e: SocketTimeoutException) {
+
                 throw SocketTimeoutException(
                     "No se recibió respuesta del dron en " +
                             "$responseTimeoutMillis ms."
@@ -154,10 +186,12 @@ class TelloUdpClient(
                         packet.port == commandPort
 
             if (!validSource) {
+
                 println(
                     "Respuesta UDP ignorada: origen no válido " +
                             "${packet.address.hostAddress}:${packet.port}"
                 )
+
                 continue
             }
 
@@ -174,7 +208,7 @@ class TelloUdpClient(
         }
     }
 
-    // Recibir telemetría por el puerto 8890.
+    // Recibir telemetría por el puerto configurado.
     fun receiveTelemetry(): String {
 
         val socket = telemetrySocket
@@ -184,25 +218,37 @@ class TelloUdpClient(
             "El socket de telemetría está cerrado."
         }
 
-        val buffer = ByteArray(1024)
+        while (true) {
 
-        val packet = DatagramPacket(
-            buffer,
-            buffer.size
-        )
+            val buffer = ByteArray(1024)
 
-        socket.receive(packet)
+            val packet = DatagramPacket(
+                buffer,
+                buffer.size
+            )
 
-        return String(
-            packet.data,
-            0,
-            packet.length,
-            Charsets.UTF_8
-        ).trim()
+            socket.receive(packet)
+
+            if (packet.address != droneAddress) {
+
+                println(
+                    "Telemetría UDP ignorada: origen no válido " +
+                            packet.address.hostAddress
+                )
+
+                continue
+            }
+
+            return String(
+                packet.data,
+                0,
+                packet.length,
+                Charsets.UTF_8
+            ).trim()
+        }
     }
 
     fun close() {
-
         synchronized(commandLock) {
 
             commandSocket?.close()
@@ -215,3 +261,4 @@ class TelloUdpClient(
         }
     }
 }
+

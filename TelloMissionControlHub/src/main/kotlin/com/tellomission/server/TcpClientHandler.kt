@@ -1,3 +1,4 @@
+
 package com.tellomission.server
 
 import com.tellomission.api.JsonConfig
@@ -100,9 +101,9 @@ class TcpClientHandler(
 
             } finally {
 
-                // Eliminamos el registro del cliente una sola vez.
                 authenticatedClientId?.let { clientId ->
 
+                    // Eliminamos el registro del cliente.
                     try {
 
                         clientRegistry.unregister(
@@ -113,7 +114,71 @@ class TcpClientHandler(
                     } catch (e: Exception) {
 
                         println(
-                            "Error desconectando al cliente $clientId: ${e.message}"
+                            "Error eliminando el registro de $clientId: ${e.message}"
+                        )
+                    }
+
+                    // Gestionamos la desconexión del cliente.
+                    try {
+
+                        runBlocking {
+
+                            try {
+
+                                // Comprobamos si era el piloto activo.
+                                val token = controlManager.getActiveToken(clientId)
+
+                                if (token != null) {
+
+                                    println(
+                                        "El piloto $clientId se ha desconectado con el control activo."
+                                    )
+
+                                    // Intentamos aterrizar antes de liberar la sesión.
+                                    try {
+
+                                        println(
+                                            "Intentando aterrizar el dron por desconexión del piloto..."
+                                        )
+
+                                        val landed = flightCommandManager.executeCommand(
+                                            "land",
+                                            token
+                                        )
+
+                                        if (landed) {
+
+                                            println(
+                                                "Aterrizaje solicitado correctamente."
+                                            )
+
+                                        } else {
+
+                                            println(
+                                                "No se ha podido confirmar el aterrizaje."
+                                            )
+                                        }
+
+                                    } catch (e: Exception) {
+
+                                        println(
+                                            "Error intentando aterrizar el dron: ${e.message}"
+                                        )
+                                    }
+                                }
+
+                            } finally {
+
+                                // Se ejecuta tanto si era piloto activo
+                                // como si estaba esperando en la cola.
+                                controlManager.disconnectClient(clientId)
+                            }
+                        }
+
+                    } catch (e: Exception) {
+
+                        println(
+                            "Error gestionando la desconexión de $clientId: ${e.message}"
                         )
                     }
                 }

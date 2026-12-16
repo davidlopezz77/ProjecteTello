@@ -1,6 +1,7 @@
 
 package com.tellomission.simulation
 
+import com.tellomission.config.TelloConfig
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -8,8 +9,8 @@ import kotlin.concurrent.thread
 
 object TelloSimulator {
 
-    private const val PORT = 8888 + 1
-    private const val TELEMETRY_PORT = 8890
+    private const val PORT = TelloConfig.COMMAND_PORT
+    private const val TELEMETRY_PORT = TelloConfig.TELEMETRY_PORT
 
     @Volatile
     private var flying = false
@@ -63,7 +64,7 @@ object TelloSimulator {
                         socket.send(packet)
                     }
 
-                    Thread.sleep(1000)
+                    Thread.sleep(TelloConfig.TELEMETRY_INTERVAL_MILLIS)
 
                 } catch (e: Exception) {
                     if (running) {

@@ -1,16 +1,18 @@
+
 package com.tellomission.drone
 
+import com.tellomission.config.TelloConfig
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 
 class TelloConnection(
-    private val ip: String = "192.168.10.1"
+    private val ip: String = TelloConfig.REAL_DRONE_IP
 ) {
 
     private val telloIP = InetAddress.getByName(ip)
-    private val telloPort = 8889
+    private val telloPort = TelloConfig.COMMAND_PORT
 
     fun detectDrone(): Boolean {
 
@@ -19,10 +21,10 @@ class TelloConnection(
             DatagramSocket().use { socket ->
 
                 // Tiempo máximo de espera de respuesta.
-                socket.soTimeout = 2000
+                socket.soTimeout = TelloConfig.DRONE_DETECTION_TIMEOUT_MILLIS
 
                 // Activar el modo SDK del Tello.
-                val message = "command".toByteArray()
+                val message = TelloConfig.SDK_ACTIVATION_COMMAND.toByteArray()
 
                 val packet = DatagramPacket(
                     message,
@@ -31,9 +33,9 @@ class TelloConnection(
                     telloPort
                 )
 
-                socket.send(packet)
-
                 println("Enviando comando de detección al Tello...")
+
+                socket.send(packet)
 
                 // Esperar respuesta.
                 val buffer = ByteArray(1024)

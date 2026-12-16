@@ -1,3 +1,4 @@
+
 package com.tellomission.drone
 
 import com.tellomission.model.TelemetryData
@@ -13,29 +14,33 @@ class TelloTelemetryParser {
         return try {
 
             // Dividimos el mensaje en campos separados por ;
-            val values = data.trim()
-                .split(";")
-                .mapNotNull { field ->
+            val fields = data.trim().split(";")
 
-                    val parts = field.split(":", limit = 2)
+            val values = mutableMapOf<String, String>()
 
-                    if (parts.size == 2) {
+            for (field in fields) {
 
-                        val key = parts[0].trim()
-                        val value = parts[1].trim()
+                val parts = field.split(":", limit = 2)
 
-                        if (key.isNotEmpty() && value.isNotEmpty()) {
-                            key to value
-                        } else {
-                            null
-                        }
-
-                    } else {
-                        null
-                    }
-
+                if (parts.size != 2) {
+                    continue
                 }
-                .toMap()
+
+                val key = parts[0].trim()
+                val value = parts[1].trim()
+
+                if (key.isEmpty() || value.isEmpty()) {
+                    continue
+                }
+
+                // Evitamos aceptar campos duplicados.
+                if (values.containsKey(key)) {
+                    println("Telemetría descartada: campo duplicado ($key).")
+                    return null
+                }
+
+                values[key] = value
+            }
 
             // Extraemos los campos necesarios.
             val battery = values["bat"]?.toIntOrNull()
@@ -65,6 +70,11 @@ class TelloTelemetryParser {
                 return null
             }
 
+            if (height < 0) {
+                println("Telemetría descartada: altura negativa.")
+                return null
+            }
+
             if (tempLow > tempHigh) {
                 println("Telemetría descartada: temperaturas inconsistentes.")
                 return null
@@ -77,7 +87,7 @@ class TelloTelemetryParser {
                 speedX = speedX,
                 speedY = speedY,
                 speedZ = speedZ,
-                temperature = (tempLow + tempHigh) / 2,
+                temperature = ((tempLow.toLong() + tempHigh.toLong()) / 2).toInt(),
                 isFlying = height > 0
             )
 
